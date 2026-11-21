@@ -1,229 +1,130 @@
-import math
+import time
+import urllib.request
+from pathlib import Path
+
+import cv2
+import mediapipe as mp
 
 
 class GestureRecognizer:
-    """
-    Reconhecedor dos sete gestos básicos do GestuOS.
+    """Reconhecimento exclusivo pelo modelo oficial MediaPipe Gesture Recognizer."""
 
-    Gestos suportados:
-        OPEN_HAND
-        CLOSED_FIST
-        NUMBER_1
-        PINCH_INDEX
-        PINCH_MIDDLE
-        PINCH_RING
-        PINCH_PINKY
+    MODEL_URL = (
+        "https://storage.googleapis.com/mediapipe-models/"
+        "gesture_recognizer/gesture_recognizer/float16/1/"
+        "gesture_recognizer.task"
+    )
 
-    A estabilização temporal dos gestos é responsabilidade do módulo
-    GestureStabilizer, não desta classe.
-    """
+    GOOGLE_TO_GESTUOS = {
+        "Open_Palm": "OPEN_HAND",
+        "Closed_Fist": "CLOSED_FIST",
+        "Thumb_Up": "THUMBS_UP",
+        "Thumb_Down": "THUMBS_DOWN",
+        "Pointing_Up": "POINTING_UP",
+        "Victory": "VICTORY",
+        "ILoveYou": "I_LOVE_YOU",
+    }
 
-    def __init__(self, pinch_threshold=0.35):
-        self.pinch_threshold = pinch_threshold
-
-        # Índices dos landmarks do MediaPipe Hands.
-        self.WRIST = 0
-
-        self.THUMB_TIP = 4
-        self.THUMB_IP = 3
-
-        self.INDEX_MCP = 5
-        self.INDEX_PIP = 6
-        self.INDEX_TIP = 8
-
-        self.MIDDLE_MCP = 9
-        self.MIDDLE_PIP = 10
-        self.MIDDLE_TIP = 12
-
-        self.RING_PIP = 14
-        self.RING_TIP = 16
-
-        self.PINKY_PIP = 18
-        self.PINKY_TIP = 20
-
-        print("GestureRecognizer inicializado.")
-
-    def _distance(self, point_a, point_b):
-        return math.sqrt(
-            (point_a[0] - point_b[0]) ** 2
-            + (point_a[1] - point_b[1]) ** 2
+    def __init__(self, score_threshold=0.35):
+        self.score_threshold = score_threshold
+        self._last_timestamp_ms = 0
+        self.model_path = (
+            Path(__file__).resolve().parent.parent
+            / "models"
+            / "gesture_recognizer.task"
         )
+        self._ensure_model()
+        self._initialize_google_recognizer()
+        print("GestureRecognizer inicializado: somente modelo Google.")
 
-    def _get_point(self, landmarks, index, width, height):
-        landmark = landmarks.landmark[index]
-        return (
-            landmark.x * width,
-            landmark.y * height
-        )
+    def _ensure_model(self):
+        if self.model_path.exists() and self.model_path.stat().st_size > 1_000_000:
+            return
 
-    def _finger_extended(
-        self,
-        landmarks,
-        tip,
-        pip,
-        width,
-        height
-    ):
-        wrist = self._get_point(
-            landmarks, self.WRIST, width, height
-        )
-        tip_point = self._get_point(
-            landmarks, tip, width, height
-        )
-        pip_point = self._get_point(
-            landmarks, pip, width, height
-        )
+        self.model_path.parent.mkdir(parents=True, exist_ok=True)
+        temporary_path = self.model_path.with_suffix(".download")
+        print("Baixando modelo oficial de reconhecimento de gestos do MediaPipe...")
 
-        distance_tip = self._distance(wrist, tip_point)
-        distance_pip = self._distance(wrist, pip_point)
-
-        return distance_tip > distance_pip * 1.10
-
-    def _thumb_extended(self, landmarks, width, height):
-        thumb_tip = self._get_point(
-            landmarks, self.THUMB_TIP, width, height
-        )
-        thumb_ip = self._get_point(
-            landmarks, self.THUMB_IP, width, height
-        )
-        index_mcp = self._get_point(
-            landmarks, self.INDEX_MCP, width, height
-        )
-
-        distance_tip = self._distance(thumb_tip, index_mcp)
-        distance_ip = self._distance(thumb_ip, index_mcp)
-
-        return distance_tip > distance_ip * 1.15
-
-    def _palm_size(self, landmarks, width, height):
-        wrist = self._get_point(
-            landmarks, self.WRIST, width, height
-        )
-        middle_mcp = self._get_point(
-            landmarks, self.MIDDLE_MCP, width, height
-        )
-        return self._distance(wrist, middle_mcp)
-
-    def _normalized_distance(
-        self,
-        landmarks,
-        point_a,
-        point_b,
-        width,
-        height
-    ):
-        point_a = self._get_point(
-            landmarks, point_a, width, height
-        )
-        point_b = self._get_point(
-            landmarks, point_b, width, height
-        )
-
-        palm_size = self._palm_size(
-            landmarks, width, height
-        )
-
-        if palm_size == 0:
-            return float("inf")
-
-        return self._distance(point_a, point_b) / palm_size
-
-    def recognize(self, landmarks, image_shape):
-        height, width = image_shape[:2]
-
-        # Primeiro, identifica a extensão de cada dedo.
-        fingers = {
-            "thumb": self._thumb_extended(
-                landmarks, width, height
-            ),
-            "index": self._finger_extended(
-                landmarks, self.INDEX_TIP, self.INDEX_PIP,
-                width, height
-            ),
-            "middle": self._finger_extended(
-                landmarks, self.MIDDLE_TIP, self.MIDDLE_PIP,
-                width, height
-            ),
-            "ring": self._finger_extended(
-                landmarks, self.RING_TIP, self.RING_PIP,
-                width, height
-            ),
-            "pinky": self._finger_extended(
-                landmarks, self.PINKY_TIP, self.PINKY_PIP,
-                width, height
+        try:
+            request = urllib.request.Request(
+                self.MODEL_URL,
+                headers={"User-Agent": "GestuOS/1.0"}
             )
-        }
+            with urllib.request.urlopen(request, timeout=90) as response:
+                data = response.read()
 
-        # Distância entre o polegar e a ponta de cada dedo.
-        pinch_distances = {
-            "PINCH_INDEX": self._normalized_distance(
-                landmarks, self.THUMB_TIP, self.INDEX_TIP,
-                width, height
-            ),
-            "PINCH_MIDDLE": self._normalized_distance(
-                landmarks, self.THUMB_TIP, self.MIDDLE_TIP,
-                width, height
-            ),
-            "PINCH_RING": self._normalized_distance(
-                landmarks, self.THUMB_TIP, self.RING_TIP,
-                width, height
-            ),
-            "PINCH_PINKY": self._normalized_distance(
-                landmarks, self.THUMB_TIP, self.PINKY_TIP,
-                width, height
-            )
-        }
+            if len(data) < 1_000_000:
+                raise RuntimeError("O arquivo do modelo recebido parece incompleto.")
 
-        # Número 1 é avaliado antes da pinça do indicador.
-        # A detecção do polegar pode oscilar quando ele está recolhido
-        # junto à palma; por isso, não exigimos fingers["thumb"] == False.
-        # A configuração dos outros três dedos é o critério principal.
-        is_number_one = (
-            fingers["index"]
-            and not fingers["middle"]
-            and not fingers["ring"]
-            and not fingers["pinky"]
+            temporary_path.write_bytes(data)
+            temporary_path.replace(self.model_path)
+            print(f"Modelo salvo em: {self.model_path}")
+        except Exception as error:
+            if temporary_path.exists():
+                temporary_path.unlink()
+            raise RuntimeError(
+                "Não foi possível baixar o modelo do MediaPipe. "
+                "Verifique a conexão com a internet. "
+                f"Detalhe: {error}"
+            ) from error
+
+    def _initialize_google_recognizer(self):
+        # O buffer evita o problema de interpretação de caminhos absolutos no Windows.
+        model_buffer = self.model_path.read_bytes()
+        base_options = mp.tasks.BaseOptions(model_asset_buffer=model_buffer)
+        options = mp.tasks.vision.GestureRecognizerOptions(
+            base_options=base_options,
+            running_mode=mp.tasks.vision.RunningMode.VIDEO,
+            num_hands=1,
+            min_hand_detection_confidence=0.5,
+            min_hand_presence_confidence=0.5,
+            min_tracking_confidence=0.5,
+        )
+        self.google_recognizer = (
+            mp.tasks.vision.GestureRecognizer.create_from_options(options)
         )
 
-        # Mão aberta: todos os dedos estendidos.
-        if all(fingers.values()):
-            gesture = "OPEN_HAND"
+    def recognize(self, frame):
+        """Retorna gesto, confiança e landmarks produzidos pelo próprio modelo."""
+        rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+        mp_image = mp.Image(
+            image_format=mp.ImageFormat.SRGB,
+            data=rgb_frame
+        )
 
-        elif is_number_one:
-            gesture = "NUMBER_1"
+        timestamp_ms = int(time.monotonic() * 1000)
+        if timestamp_ms <= self._last_timestamp_ms:
+            timestamp_ms = self._last_timestamp_ms + 1
+        self._last_timestamp_ms = timestamp_ms
 
-        else:
-            # Para os demais casos, identifica a pinça mais próxima.
-            # A pinça do indicador fica subordinada ao NUMBER_1,
-            # evitando que a aproximação natural do polegar ao indicador
-            # roube o reconhecimento da pose de número 1.
-            nearest_pinch = min(
-                pinch_distances,
-                key=pinch_distances.get
-            )
+        result = self.google_recognizer.recognize_for_video(
+            mp_image,
+            timestamp_ms
+        )
 
-            if pinch_distances[nearest_pinch] < self.pinch_threshold:
-                gesture = nearest_pinch
+        landmarks = result.hand_landmarks[0] if result.hand_landmarks else None
+        raw_gesture = "None"
+        confidence = 0.0
 
-            # Mão fechada: os quatro dedos principais recolhidos.
-            elif (
-                not fingers["index"]
-                and not fingers["middle"]
-                and not fingers["ring"]
-                and not fingers["pinky"]
-            ):
-                gesture = "CLOSED_FIST"
+        if result.gestures and result.gestures[0]:
+            category = result.gestures[0][0]
+            raw_gesture = category.category_name or "None"
+            confidence = float(category.score)
 
-            else:
-                gesture = "UNKNOWN"
+        gesture = "UNKNOWN"
+        if confidence >= self.score_threshold:
+            gesture = self.GOOGLE_TO_GESTUOS.get(raw_gesture, "UNKNOWN")
 
         return {
             "gesture": gesture,
-            "fingers": fingers,
-            "distances": {
-                "pinch_index": round(pinch_distances["PINCH_INDEX"], 3),
-                "pinch_middle": round(pinch_distances["PINCH_MIDDLE"], 3),
-                "pinch_ring": round(pinch_distances["PINCH_RING"], 3),
-                "pinch_pinky": round(pinch_distances["PINCH_PINKY"], 3)
-            }
+            "google_gesture": raw_gesture,
+            "confidence": confidence,
+            "landmarks": landmarks,
+            "hand_detected": landmarks is not None,
         }
+
+    def close(self):
+        recognizer = getattr(self, "google_recognizer", None)
+        if recognizer is not None:
+            recognizer.close()
+            self.google_recognizer = None
