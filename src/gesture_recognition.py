@@ -2,13 +2,26 @@ import math
 
 
 class GestureRecognizer:
+    """
+    Reconhecedor dos sete gestos básicos do GestuOS.
+
+    Gestos suportados:
+        OPEN_HAND
+        CLOSED_FIST
+        NUMBER_1
+        PINCH_INDEX
+        PINCH_MIDDLE
+        PINCH_RING
+        PINCH_PINKY
+
+    A estabilização temporal dos gestos é responsabilidade do módulo
+    GestureStabilizer, não desta classe.
+    """
 
     def __init__(self, pinch_threshold=0.35):
-
-        # Distância máxima normalizada para reconhecer pinça
         self.pinch_threshold = pinch_threshold
 
-        # Índices dos landmarks do MediaPipe
+        # Índices dos landmarks do MediaPipe Hands.
         self.WRIST = 0
 
         self.THUMB_TIP = 4
@@ -30,17 +43,14 @@ class GestureRecognizer:
 
         print("GestureRecognizer inicializado.")
 
-    def _distance(self, p1, p2):
-
+    def _distance(self, point_a, point_b):
         return math.sqrt(
-            (p1[0] - p2[0]) ** 2 +
-            (p1[1] - p2[1]) ** 2
+            (point_a[0] - point_b[0]) ** 2
+            + (point_a[1] - point_b[1]) ** 2
         )
 
     def _get_point(self, landmarks, index, width, height):
-
         landmark = landmarks.landmark[index]
-
         return (
             landmark.x * width,
             landmark.y * height
@@ -54,26 +64,14 @@ class GestureRecognizer:
         width,
         height
     ):
-
         wrist = self._get_point(
-            landmarks,
-            self.WRIST,
-            width,
-            height
+            landmarks, self.WRIST, width, height
         )
-
         tip_point = self._get_point(
-            landmarks,
-            tip,
-            width,
-            height
+            landmarks, tip, width, height
         )
-
         pip_point = self._get_point(
-            landmarks,
-            pip,
-            width,
-            height
+            landmarks, pip, width, height
         )
 
         distance_tip = self._distance(wrist, tip_point)
@@ -82,32 +80,29 @@ class GestureRecognizer:
         return distance_tip > distance_pip * 1.10
 
     def _thumb_extended(self, landmarks, width, height):
-
         thumb_tip = self._get_point(
-            landmarks,
-            self.THUMB_TIP,
-            width,
-            height
+            landmarks, self.THUMB_TIP, width, height
         )
-
         thumb_ip = self._get_point(
-            landmarks,
-            self.THUMB_IP,
-            width,
-            height
+            landmarks, self.THUMB_IP, width, height
         )
-
         index_mcp = self._get_point(
-            landmarks,
-            self.INDEX_MCP,
-            width,
-            height
+            landmarks, self.INDEX_MCP, width, height
         )
 
         distance_tip = self._distance(thumb_tip, index_mcp)
         distance_ip = self._distance(thumb_ip, index_mcp)
 
         return distance_tip > distance_ip * 1.15
+
+    def _palm_size(self, landmarks, width, height):
+        wrist = self._get_point(
+            landmarks, self.WRIST, width, height
+        )
+        middle_mcp = self._get_point(
+            landmarks, self.MIDDLE_MCP, width, height
+        )
+        return self._distance(wrist, middle_mcp)
 
     def _normalized_distance(
         self,
@@ -117,193 +112,118 @@ class GestureRecognizer:
         width,
         height
     ):
-
-        a = self._get_point(
-            landmarks,
-            point_a,
-            width,
-            height
+        point_a = self._get_point(
+            landmarks, point_a, width, height
+        )
+        point_b = self._get_point(
+            landmarks, point_b, width, height
         )
 
-        b = self._get_point(
-            landmarks,
-            point_b,
-            width,
-            height
+        palm_size = self._palm_size(
+            landmarks, width, height
         )
-
-        wrist = self._get_point(
-            landmarks,
-            self.WRIST,
-            width,
-            height
-        )
-
-        middle_mcp = self._get_point(
-            landmarks,
-            self.MIDDLE_MCP,
-            width,
-            height
-        )
-
-        # Distância de referência: comprimento aproximado da palma
-        palm_size = self._distance(wrist, middle_mcp)
 
         if palm_size == 0:
             return float("inf")
 
-        return self._distance(a, b) / palm_size
+        return self._distance(point_a, point_b) / palm_size
 
     def recognize(self, landmarks, image_shape):
-
         height, width = image_shape[:2]
 
-        # Identificação dos dedos estendidos
-        index_extended = self._finger_extended(
-            landmarks,
-            self.INDEX_TIP,
-            self.INDEX_PIP,
-            width,
-            height
-        )
-
-        middle_extended = self._finger_extended(
-            landmarks,
-            self.MIDDLE_TIP,
-            self.MIDDLE_PIP,
-            width,
-            height
-        )
-
-        ring_extended = self._finger_extended(
-            landmarks,
-            self.RING_TIP,
-            self.RING_PIP,
-            width,
-            height
-        )
-
-        pinky_extended = self._finger_extended(
-            landmarks,
-            self.PINKY_TIP,
-            self.PINKY_PIP,
-            width,
-            height
-        )
-
-        thumb_extended = self._thumb_extended(
-            landmarks,
-            width,
-            height
-        )
-
-        # Distâncias entre o polegar e outros dedos
-        pinch_index = self._normalized_distance(
-            landmarks,
-            self.THUMB_TIP,
-            self.INDEX_TIP,
-            width,
-            height
-        )
-
-        pinch_middle = self._normalized_distance(
-            landmarks,
-            self.THUMB_TIP,
-            self.MIDDLE_TIP,
-            width,
-            height
-        )
-
-        # Identificação dos gestos
-
-        if pinch_index < self.pinch_threshold:
-
-            gesture = "PINCH_INDEX"
-
-        elif pinch_middle < self.pinch_threshold:
-
-            gesture = "PINCH_MIDDLE"
-
-        elif (
-            thumb_extended
-            and not index_extended
-            and not middle_extended
-            and not ring_extended
-            and not pinky_extended
-        ):
-
-            thumb_tip = self._get_point(
-                landmarks,
-                self.THUMB_TIP,
-                width,
-                height
+        # Primeiro, identifica a extensão de cada dedo.
+        fingers = {
+            "thumb": self._thumb_extended(
+                landmarks, width, height
+            ),
+            "index": self._finger_extended(
+                landmarks, self.INDEX_TIP, self.INDEX_PIP,
+                width, height
+            ),
+            "middle": self._finger_extended(
+                landmarks, self.MIDDLE_TIP, self.MIDDLE_PIP,
+                width, height
+            ),
+            "ring": self._finger_extended(
+                landmarks, self.RING_TIP, self.RING_PIP,
+                width, height
+            ),
+            "pinky": self._finger_extended(
+                landmarks, self.PINKY_TIP, self.PINKY_PIP,
+                width, height
             )
+        }
 
-            thumb_ip = self._get_point(
-                landmarks,
-                self.THUMB_IP,
-                width,
-                height
+        # Distância entre o polegar e a ponta de cada dedo.
+        pinch_distances = {
+            "PINCH_INDEX": self._normalized_distance(
+                landmarks, self.THUMB_TIP, self.INDEX_TIP,
+                width, height
+            ),
+            "PINCH_MIDDLE": self._normalized_distance(
+                landmarks, self.THUMB_TIP, self.MIDDLE_TIP,
+                width, height
+            ),
+            "PINCH_RING": self._normalized_distance(
+                landmarks, self.THUMB_TIP, self.RING_TIP,
+                width, height
+            ),
+            "PINCH_PINKY": self._normalized_distance(
+                landmarks, self.THUMB_TIP, self.PINKY_TIP,
+                width, height
             )
+        }
 
-            palm_size = self._distance(
-                self._get_point(
-                    landmarks,
-                    self.WRIST,
-                    width,
-                    height
-                ),
-                self._get_point(
-                    landmarks,
-                    self.MIDDLE_MCP,
-                    width,
-                    height
-                )
-            )
+        # Número 1 é avaliado antes da pinça do indicador.
+        # A detecção do polegar pode oscilar quando ele está recolhido
+        # junto à palma; por isso, não exigimos fingers["thumb"] == False.
+        # A configuração dos outros três dedos é o critério principal.
+        is_number_one = (
+            fingers["index"]
+            and not fingers["middle"]
+            and not fingers["ring"]
+            and not fingers["pinky"]
+        )
 
-            # Polegar precisa apontar para cima
-            if thumb_tip[1] < thumb_ip[1] - (0.05 * palm_size):
-
-                gesture = "THUMBS_UP"
-
-            else:
-
-                gesture = "UNKNOWN"
-
-        elif (
-            thumb_extended
-            and index_extended
-            and middle_extended
-            and ring_extended
-            and pinky_extended
-        ):
-
+        # Mão aberta: todos os dedos estendidos.
+        if all(fingers.values()):
             gesture = "OPEN_HAND"
 
-        elif (
-            not index_extended
-            and not middle_extended
-            and not ring_extended
-            and not pinky_extended
-        ):
-
-            gesture = "CLOSED_FIST"
+        elif is_number_one:
+            gesture = "NUMBER_1"
 
         else:
+            # Para os demais casos, identifica a pinça mais próxima.
+            # A pinça do indicador fica subordinada ao NUMBER_1,
+            # evitando que a aproximação natural do polegar ao indicador
+            # roube o reconhecimento da pose de número 1.
+            nearest_pinch = min(
+                pinch_distances,
+                key=pinch_distances.get
+            )
 
-            gesture = "UNKNOWN"
+            if pinch_distances[nearest_pinch] < self.pinch_threshold:
+                gesture = nearest_pinch
+
+            # Mão fechada: os quatro dedos principais recolhidos.
+            elif (
+                not fingers["index"]
+                and not fingers["middle"]
+                and not fingers["ring"]
+                and not fingers["pinky"]
+            ):
+                gesture = "CLOSED_FIST"
+
+            else:
+                gesture = "UNKNOWN"
 
         return {
             "gesture": gesture,
-            "fingers": {
-                "thumb": thumb_extended,
-                "index": index_extended,
-                "middle": middle_extended,
-                "ring": ring_extended,
-                "pinky": pinky_extended
-            },
+            "fingers": fingers,
             "distances": {
-                "pinch_index": round(pinch_index, 3),
-                "pinch_middle": round(pinch_middle, 3)
+                "pinch_index": round(pinch_distances["PINCH_INDEX"], 3),
+                "pinch_middle": round(pinch_distances["PINCH_MIDDLE"], 3),
+                "pinch_ring": round(pinch_distances["PINCH_RING"], 3),
+                "pinch_pinky": round(pinch_distances["PINCH_PINKY"], 3)
             }
         }
