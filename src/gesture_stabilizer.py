@@ -17,57 +17,81 @@ class GestureStabilizer:
 
         event = None
 
-        # Se já existe um gesto ativo, aguardamos a liberação.
-        if self.active_gesture is not None:
+        # Caso 1: nenhum gesto está ativo.
+        if self.active_gesture is None:
 
             if detected_gesture == "UNKNOWN":
 
-                self.release_count += 1
-
-                if self.release_count >= self.release_frames:
-
-                    self.active_gesture = None
-                    self.candidate_gesture = None
-                    self.candidate_count = 0
-                    self.release_count = 0
+                self.candidate_gesture = None
+                self.candidate_count = 0
 
             else:
 
-                self.release_count = 0
+                if detected_gesture == self.candidate_gesture:
+                    self.candidate_count += 1
 
-            return {
-                "active_gesture": self.active_gesture,
-                "event": event,
-                "candidate": self.candidate_gesture,
-                "count": self.candidate_count
-            }
+                else:
+                    self.candidate_gesture = detected_gesture
+                    self.candidate_count = 1
 
-        # Não existe gesto ativo: precisamos validar um candidato.
+                if self.candidate_count >= self.stable_frames:
 
+                    self.active_gesture = detected_gesture
+                    event = detected_gesture
+
+                    self.release_count = 0
+
+            return self._result(event)
+
+        # Caso 2: existe um gesto ativo, mas ele deixou de ser detectado.
         if detected_gesture == "UNKNOWN":
+
+            self.release_count += 1
 
             self.candidate_gesture = None
             self.candidate_count = 0
 
+            if self.release_count >= self.release_frames:
+
+                self.active_gesture = None
+                self.release_count = 0
+
+            return self._result(event)
+
+        # Caso 3: o mesmo gesto continua sendo reconhecido.
+        if detected_gesture == self.active_gesture:
+
+            self.release_count = 0
+            self.candidate_gesture = None
+            self.candidate_count = 0
+
+            return self._result(event)
+
+        # Caso 4: foi detectado um gesto diferente.
+        self.release_count = 0
+
+        if detected_gesture == self.candidate_gesture:
+
+            self.candidate_count += 1
+
         else:
 
-            if detected_gesture == self.candidate_gesture:
+            self.candidate_gesture = detected_gesture
+            self.candidate_count = 1
 
-                self.candidate_count += 1
+        # O novo gesto precisa permanecer estável.
+        if self.candidate_count >= self.stable_frames:
 
-            else:
+            self.active_gesture = detected_gesture
 
-                self.candidate_gesture = detected_gesture
-                self.candidate_count = 1
+            event = detected_gesture
 
-            # O gesto foi reconhecido em quadros consecutivos.
-            if self.candidate_count >= self.stable_frames:
+            self.candidate_gesture = None
+            self.candidate_count = 0
 
-                self.active_gesture = detected_gesture
+        return self._result(event)
 
-                event = detected_gesture
-
-                self.release_count = 0
+    def _result(self, event):
 
         return {
             "active_gesture": self.active_gesture,

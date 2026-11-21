@@ -6,31 +6,50 @@ stabilizer = GestureStabilizer(
     release_frames=5
 )
 
-# Simulação de uma sequência de quadros.
 sequence = [
+
+    # Reconhecimento inicial da mão aberta
     "OPEN_HAND",
     "OPEN_HAND",
+    "OPEN_HAND",
+    "OPEN_HAND",
+    "OPEN_HAND",
+
+    # Pequena oscilação
+    "CLOSED_FIST",
+    "OPEN_HAND",
+    "OPEN_HAND",
+
+    # Transição para punho fechado
+    "CLOSED_FIST",
+    "CLOSED_FIST",
+    "CLOSED_FIST",
+    "CLOSED_FIST",
+    "CLOSED_FIST",
+
+    # Transição para polegar para cima
+    "THUMBS_UP",
+    "THUMBS_UP",
+    "THUMBS_UP",
+    "THUMBS_UP",
+    "THUMBS_UP",
+
+    # Mão desaparece da câmera
     "UNKNOWN",
-    "OPEN_HAND",
-    "OPEN_HAND",
-    "OPEN_HAND",
-    "OPEN_HAND",
-    "OPEN_HAND",
-    "OPEN_HAND",
-    "OPEN_HAND",
     "UNKNOWN",
     "UNKNOWN",
     "UNKNOWN",
     "UNKNOWN",
-    "UNKNOWN",
-    "OPEN_HAND",
-    "OPEN_HAND",
-    "OPEN_HAND",
-    "OPEN_HAND",
-    "OPEN_HAND"
+
+    # Novo reconhecimento
+    "PINCH_INDEX",
+    "PINCH_INDEX",
+    "PINCH_INDEX",
+    "PINCH_INDEX",
+    "PINCH_INDEX"
 ]
 
-print("\nINICIANDO TESTE DE ESTABILIZAÇÃO\n")
+print("\nTESTE DE TRANSICAO ENTRE GESTOS\n")
 
 for frame, detected in enumerate(sequence, start=1):
 
@@ -40,6 +59,8 @@ for frame, detected in enumerate(sequence, start=1):
         f"Frame: {frame:02d} | "
         f"Detectado: {detected:12} | "
         f"Ativo: {str(result['active_gesture']):12} | "
+        f"Candidato: {str(result['candidate']):12} | "
+        f"Contagem: {result['count']} | "
         f"Evento: {result['event']}"
     )
 
