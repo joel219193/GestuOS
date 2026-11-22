@@ -15,7 +15,7 @@ from src.browser_controller import BrowserController
 from src.mouse_controller import MouseController
 from src.word_controller import WordController
 from src.powerpoint_controller import PowerPointController
-from src.presentation_manager import PresentationManager
+from src.email_controller import EmailController
 
 
 # Conexões do esqueleto da mão (índices do modelo MediaPipe).
@@ -135,7 +135,7 @@ def main():
     mouse_controller = MouseController(smoothing=0.28, margin=0.08)
     word_controller = WordController()
     powerpoint_controller = PowerPointController()
-    presentation_manager = PresentationManager()
+    email_controller = EmailController()
 
     # O modelo Google é a única fonte de classificação dos gestos.
     current_context = command_manager.get_context()
@@ -159,8 +159,6 @@ def main():
     print("mao aberta=salvar; V=novo paragrafo.")
     print("PowerPoint: mao aberta=proximo slide; V=slide anterior;")
     print("joinha para cima=iniciar apresentacao; joinha para baixo=comandos de voz.")
-    print("PowerPoint: joinha para baixo=abrir apresentação pelo nome ou comandos de voz.")
-    print("Exemplo: diga abrir apresentação TCC.")
     print("PowerPoint por voz: sair da apresentacao, iniciar apresentacao,")
     print("proximo slide, slide anterior, pausar apresentacao, tela preta e tela branca.")
     print("Pressione ESC para encerrar o GestuOS.\n")
@@ -226,7 +224,10 @@ def main():
                         current_context = activation["context"]
                         command_manager.set_context(current_context)
                         print(activation["message"])
-                        launch_result = application_manager.launch_active_application()
+                        if current_context == "email":
+                            launch_result = {"success": True, "message": "E-mail selecionado. Use o joinha para baixo para redigir e enviar."}
+                        else:
+                            launch_result = application_manager.launch_active_application()
                         print(launch_result["message"])
                         last_command = {
                             "command": "ACTIVATE_APPLICATION",
@@ -343,33 +344,75 @@ def main():
                         "command_context": "text_editor"
                     }
 
+                elif current_context == "email" and last_event == "THUMBS_DOWN":
+                    system_mode = "REDACTANDO_EMAIL"
+                    stabilizer.reset()
+
+                    spoken_recipient = voice_recognition.listen(
+                        prompt="Diga o endereço de e-mail do destinatário. Exemplo: nome arroba gmail ponto com.",
+                        until_silence=True
+                    )
+                    print(f"Voz original do destinatário: {spoken_recipient!r}")
+                    recipient = email_controller.normalize_recipient(spoken_recipient)
+                    print(f"E-mail normalizado: {recipient!r}")
+
+                    if not recipient:
+                        print("Destinatário não reconhecido. Operação cancelada.")
+                        compose_result = {"success": False, "message": "Destinatário não reconhecido."}
+                    else:
+                        spoken_subject = voice_recognition.listen(
+                            prompt="Diga o assunto do e-mail.", until_silence=True
+                        )
+                        spoken_body = voice_recognition.listen(
+                            prompt="Diga o conteúdo da mensagem.", until_silence=True
+                        )
+
+                        if not spoken_subject or not spoken_body:
+                            compose_result = {"success": False, "message": "Assunto ou mensagem não reconhecidos. E-mail não enviado."}
+                        else:
+                            print("\nREVISÃO DO E-MAIL")
+                            print(f"Para: {recipient}")
+                            print(f"Assunto: {spoken_subject}")
+                            print(f"Mensagem: {spoken_body}")
+                            confirmation = voice_recognition.listen(
+                                prompt="Para enviar, diga confirmar envio. Para cancelar, diga cancelar.",
+                                until_silence=True
+                            )
+                            normalized_confirmation = (confirmation or "").lower().strip()
+                            if any(term in normalized_confirmation for term in ("confirmar envio", "confirmo", "pode enviar", "enviar")) and not any(term in normalized_confirmation for term in ("não enviar", "nao enviar", "cancelar")):
+                                compose_result = email_controller.send_email(
+                                    recipient, spoken_subject, spoken_body
+                                )
+                            else:
+                                compose_result = {"success": False, "message": "Envio cancelado pelo usuário."}
+
+                    print(compose_result["message"])
+                    last_command = {
+                        "command": "SEND_EMAIL",
+                        "recognized": compose_result["success"],
+                        "command_context": "email"
+                    }
+                    awaiting_neutral_after_voice = True
+                    gesture_to_release = "THUMBS_DOWN"
+                    neutral_frames = 0
+
                 elif current_context == "powerpoint" and last_event == "THUMBS_DOWN":
                     system_mode = "COMANDOS_DE_VOZ_POWERPOINT"
                     stabilizer.reset()
                     spoken_command = voice_recognition.listen(
                         prompt=(
-                            "Diga o nome de uma apresentação para abri-la, por exemplo: "
-                            "abrir apresentação TCC. Ou diga um comando: iniciar apresentação, "
-                            "próximo slide, slide anterior, tela preta, tela branca ou sair da apresentação."
+                            "Diga um comando: sair da apresentação, iniciar apresentação, "
+                            "próximo slide, slide anterior, pausar apresentação, "
+                            "tela preta ou tela branca."
                         ),
                         until_silence=True
                     )
-                    normalized_speech = presentation_manager.normalize(spoken_command)
-                    presentation_request = any(
-                        term in normalized_speech
-                        for term in ("abrir", "quero abrir")
+                    command_result = powerpoint_controller.execute_voice_command(
+                        spoken_command
                     )
-                    if presentation_request:
-                        command_result = presentation_manager.open_from_voice(spoken_command)
-                        command_name = "OPEN_PRESENTATION_BY_VOICE"
-                    else:
-                        command_result = powerpoint_controller.execute_voice_command(
-                            spoken_command
-                        )
-                        command_name = "POWERPOINT_VOICE_COMMAND"
                     print(command_result["message"])
                     last_command = {
-                        "command": command_name,
+                        "command": "POWERPOINT_VOICE_COMMAND",
                         "recognized": command_result["success"],
                         "command_context": "powerpoint"
                     }
