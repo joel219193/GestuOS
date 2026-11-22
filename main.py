@@ -14,6 +14,8 @@ from src.application_manager import ApplicationManager
 from src.browser_controller import BrowserController
 from src.mouse_controller import MouseController
 from src.word_controller import WordController
+from src.powerpoint_controller import PowerPointController
+from src.presentation_manager import PresentationManager
 
 
 # Conexões do esqueleto da mão (índices do modelo MediaPipe).
@@ -132,6 +134,8 @@ def main():
     browser_controller = BrowserController()
     mouse_controller = MouseController(smoothing=0.28, margin=0.08)
     word_controller = WordController()
+    powerpoint_controller = PowerPointController()
+    presentation_manager = PresentationManager()
 
     # O modelo Google é a única fonte de classificação dos gestos.
     current_context = command_manager.get_context()
@@ -149,13 +153,17 @@ def main():
     print("\nGestuOS iniciado com reconhecimento exclusivo do modelo Google.")
     print("Mao fechada: trocar aplicacao por voz.")
     print("Indicador apontado: mover o ponteiro do mouse.")
-    print("V de vitoria: clique esquerdo (no navegador).")
-    print("Joinha para baixo: clique direito (no navegador).")
-    print("Mao aberta: avancar pagina (no navegador).")
-    print("Joinha para cima: informar pagina por voz (no navegador) ou ditar texto (Word).")
-    print("No Word: joinha para cima=ditar texto; joinha para baixo=comandos de voz.")
-    print("No Word: mao aberta=salvar; V de vitoria=novo paragrafo.")
-    print("Pressione ESC para encerrar.\n")
+    print("Navegador: V=clique esquerdo; joinha para baixo=clique direito;")
+    print("mao aberta=avancar pagina; joinha para cima=informar pagina por voz.")
+    print("Word: joinha para cima=ditar; joinha para baixo=comandos de voz;")
+    print("mao aberta=salvar; V=novo paragrafo.")
+    print("PowerPoint: mao aberta=proximo slide; V=slide anterior;")
+    print("joinha para cima=iniciar apresentacao; joinha para baixo=comandos de voz.")
+    print("PowerPoint: joinha para baixo=abrir apresentação pelo nome ou comandos de voz.")
+    print("Exemplo: diga abrir apresentação TCC.")
+    print("PowerPoint por voz: sair da apresentacao, iniciar apresentacao,")
+    print("proximo slide, slide anterior, pausar apresentacao, tela preta e tela branca.")
+    print("Pressione ESC para encerrar o GestuOS.\n")
 
     try:
         while True:
@@ -180,7 +188,6 @@ def main():
             )
             if mouse_active:
                 mouse_controller.move_from_landmarks(landmarks)
-                # O modo de movimento não gera eventos repetidos no estabilizador.
                 stable_result = stabilizer.update("UNKNOWN")
             elif awaiting_neutral_after_voice:
                 if detected_gesture != gesture_to_release:
@@ -223,7 +230,7 @@ def main():
                         print(launch_result["message"])
                         last_command = {
                             "command": "ACTIVATE_APPLICATION",
-                            "recognized": True,
+                            "recognized": launch_result["success"],
                             "command_context": "global"
                         }
                     else:
@@ -335,6 +342,58 @@ def main():
                         "recognized": paragraph_result["success"],
                         "command_context": "text_editor"
                     }
+
+                elif current_context == "powerpoint" and last_event == "THUMBS_DOWN":
+                    system_mode = "COMANDOS_DE_VOZ_POWERPOINT"
+                    stabilizer.reset()
+                    spoken_command = voice_recognition.listen(
+                        prompt=(
+                            "Diga o nome de uma apresentação para abri-la, por exemplo: "
+                            "abrir apresentação TCC. Ou diga um comando: iniciar apresentação, "
+                            "próximo slide, slide anterior, tela preta, tela branca ou sair da apresentação."
+                        ),
+                        until_silence=True
+                    )
+                    normalized_speech = presentation_manager.normalize(spoken_command)
+                    presentation_request = any(
+                        term in normalized_speech
+                        for term in ("abrir", "quero abrir")
+                    )
+                    if presentation_request:
+                        command_result = presentation_manager.open_from_voice(spoken_command)
+                        command_name = "OPEN_PRESENTATION_BY_VOICE"
+                    else:
+                        command_result = powerpoint_controller.execute_voice_command(
+                            spoken_command
+                        )
+                        command_name = "POWERPOINT_VOICE_COMMAND"
+                    print(command_result["message"])
+                    last_command = {
+                        "command": command_name,
+                        "recognized": command_result["success"],
+                        "command_context": "powerpoint"
+                    }
+                    awaiting_neutral_after_voice = True
+                    gesture_to_release = "THUMBS_DOWN"
+                    neutral_frames = 0
+
+                elif current_context == "powerpoint" and last_event in (
+                    "OPEN_HAND", "VICTORY", "THUMBS_UP"
+                ):
+                    powerpoint_gestures = {
+                        "OPEN_HAND": "NEXT_SLIDE",
+                        "VICTORY": "PREVIOUS_SLIDE",
+                        "THUMBS_UP": "START_SLIDESHOW",
+                    }
+                    action = powerpoint_gestures[last_event]
+                    action_result = powerpoint_controller.execute(action)
+                    print(action_result["message"])
+                    last_command = {
+                        "command": action,
+                        "recognized": action_result["success"],
+                        "command_context": "powerpoint"
+                    }
+
                 else:
                     last_command = {
                         "command": None,
