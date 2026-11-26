@@ -143,6 +143,25 @@ class BrowserController:
                 "message": f"Não foi possível navegar para o destino: {error}"
             }
 
+    def scroll_by(self, amount):
+        """Rola a página pela quantidade de passos indicada (positivo = cima)."""
+        try:
+            steps = int(amount)
+            if steps == 0:
+                return {"success": True, "message": "Nenhuma rolagem necessária."}
+
+            self.pyautogui.scroll(steps)
+            direction = "para cima" if steps > 0 else "para baixo"
+            return {
+                "success": True,
+                "message": f"Rolagem {direction}: {abs(steps)} passo(s)."
+            }
+        except Exception as error:
+            return {
+                "success": False,
+                "message": f"Falha ao rolar a página: {error}"
+            }
+
     def _forward(self):
         self.pyautogui.hotkey("alt", "right")
 

@@ -2,6 +2,10 @@ import cv2
 import time
 import csv
 import os
+import unicodedata
+import ctypes
+import sys
+from ctypes import wintypes
 
 from datetime import datetime
 from collections import deque
@@ -15,6 +19,7 @@ from src.browser_controller import BrowserController
 from src.mouse_controller import MouseController
 from src.word_controller import WordController
 from src.powerpoint_controller import PowerPointController
+from src.presentation_manager import PresentationManager
 from src.email_controller import EmailController
 
 
@@ -55,6 +60,18 @@ def draw_hand_landmarks(frame, landmarks):
         cv2.circle(frame, point, radius, color, -1)
 
 
+def get_palm_center_y(landmarks):
+    """Retorna a posição vertical média da palma usando landmarks estáveis."""
+    if landmarks is None or len(landmarks) <= 17:
+        return None
+
+    palm_indices = (0, 5, 9, 13, 17)
+    try:
+        return sum(float(landmarks[index].y) for index in palm_indices) / len(palm_indices)
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
 def draw_panel(
     frame, recognition, stable_result, fps, event_count,
     last_event, event_history, current_context, last_command,
@@ -62,7 +79,7 @@ def draw_panel(
 ):
     cv2.rectangle(frame, (10, 10), (365, 465), (30, 30, 30), -1)
     draw_text(frame, "GestuOS | MODELO GOOGLE", (25, 38), (0, 255, 0), 0.62)
-    draw_text(frame, f"FPS: {fps:.1f}", (25, 72), (0, 255, 0), 0.6)
+    draw_text(frame, f"FPS visao: {fps:.1f}", (25, 72), (0, 255, 0), 0.6)
 
     detected = recognition["gesture"] if recognition else "UNKNOWN"
     google_name = recognition["google_gesture"] if recognition else "None"
@@ -106,13 +123,436 @@ def create_metrics_file():
     file = open(filepath, mode="w", newline="", encoding="utf-8")
     writer = csv.writer(file)
     writer.writerow([
-        "timestamp", "fps", "hand_detected", "google_gesture",
+        "timestamp", "fps", "loop_fps", "vision_ms", "frame_read_ms",
+        "recognition_ms", "event_handling_ms", "hand_detected", "google_gesture",
         "detected_gesture", "confidence", "candidate_gesture",
-        "candidate_count", "active_gesture", "event", "context",
-        "command", "command_recognized", "mouse_active"
+        "candidate_count", "active_gesture", "event", "event_context", "context",
+        "command", "command_recognized", "command_context", "mouse_active"
     ])
     print(f"Arquivo de metricas: {filepath}")
     return file, writer
+
+
+def normalize_voice_confirmation(text):
+    """Normaliza respostas curtas de confirmação, ignorando acentos e caixa."""
+    if not text:
+        return ""
+    normalized = unicodedata.normalize("NFD", text.lower().strip())
+    normalized = "".join(
+        character for character in normalized
+        if unicodedata.category(character) != "Mn"
+    )
+    return " ".join(normalized.strip(" .,!?").split())
+
+
+def capture_confirmed_email_field(
+    voice_recognition, field_label, prompt, normalizer=None, validator=None
+):
+    """Captura um campo e só avança após confirmação explícita do usuário.
+
+    Retorna (valor, True) quando confirmado ou (None, False) quando cancelado.
+    Dizer "corrigir" permite gravar novamente somente o campo atual.
+    """
+    while True:
+        raw_value = voice_recognition.listen(
+            prompt=prompt,
+            until_silence=True
+        )
+        value = normalizer(raw_value) if normalizer else (raw_value or "").strip()
+
+        if not value:
+            print(f"{field_label} não reconhecido. Vamos tentar novamente.")
+            continue
+
+        if validator and not validator(value):
+            print(f"{field_label} inválido: {value}")
+            print("Diga novamente esse campo.")
+            continue
+
+        print(f"\n{field_label} reconhecido:")
+        print(value)
+
+        while True:
+            response = voice_recognition.listen(
+                prompt=(
+                    "Confira o texto exibido. Diga 'confirmar' para aceitar, "
+                    "'corrigir' para gravar este campo novamente ou "
+                    "'cancelar' para interromper a composição do e-mail."
+                ),
+                until_silence=True
+            )
+            command = normalize_voice_confirmation(response)
+
+            if command in ("confirmar", "confirmo", "sim", "correto", "esta correto"):
+                print(f"{field_label} confirmado.")
+                return value, True
+
+            if command in ("corrigir", "repetir", "gravar novamente", "refazer"):
+                print(f"Vamos corrigir {field_label.lower()}.")
+                break
+
+            if command in ("cancelar", "cancela", "desistir"):
+                print("Composição do e-mail cancelada pelo usuário.")
+                return None, False
+
+            print(
+                "Não entendi a confirmação. Diga confirmar, corrigir ou cancelar."
+            )
+
+
+
+def move_browser_to_secondary_monitor(timeout=10):
+    """Move a janela ativa do navegador para o monitor secundário no Windows.
+
+    Prioriza a janela que está em primeiro plano. Isso evita selecionar uma
+    janela antiga do Chrome/Edge quando o navegador já estava aberto.
+    """
+    if sys.platform != "win32":
+        return False
+
+    user32 = ctypes.windll.user32
+    kernel32 = ctypes.windll.kernel32
+
+    MONITORINFOF_PRIMARY = 1
+    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    SW_RESTORE = 9
+    SW_MAXIMIZE = 3
+    SWP_SHOWWINDOW = 0x0040
+
+    class RECT(ctypes.Structure):
+        _fields_ = [
+            ("left", wintypes.LONG),
+            ("top", wintypes.LONG),
+            ("right", wintypes.LONG),
+            ("bottom", wintypes.LONG),
+        ]
+
+    class MONITORINFO(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", wintypes.DWORD),
+            ("rcMonitor", RECT),
+            ("rcWork", RECT),
+            ("dwFlags", wintypes.DWORD),
+        ]
+
+    # Identifica a área total do primeiro monitor que não seja o principal.
+    secondary = {"rect": None}
+    monitor_enum_type = ctypes.WINFUNCTYPE(
+        wintypes.BOOL,
+        wintypes.HMONITOR,
+        wintypes.HDC,
+        ctypes.POINTER(RECT),
+        wintypes.LPARAM,
+    )
+
+    def monitor_callback(hmonitor, _hdc, _rect_ptr, _data):
+        info = MONITORINFO()
+        info.cbSize = ctypes.sizeof(MONITORINFO)
+        if user32.GetMonitorInfoW(hmonitor, ctypes.byref(info)):
+            if not (info.dwFlags & MONITORINFOF_PRIMARY):
+                secondary["rect"] = (
+                    info.rcMonitor.left,
+                    info.rcMonitor.top,
+                    info.rcMonitor.right,
+                    info.rcMonitor.bottom,
+                )
+                return False
+        return True
+
+    monitor_callback_ref = monitor_enum_type(monitor_callback)
+    user32.EnumDisplayMonitors(None, None, monitor_callback_ref, 0)
+    if secondary["rect"] is None:
+        print("Monitor secundário não encontrado. O navegador ficará na tela atual.")
+        return False
+
+    browser_processes = {
+        "chrome.exe", "msedge.exe", "firefox.exe",
+        "brave.exe", "opera.exe", "vivaldi.exe",
+    }
+
+    def process_name_for_window(hwnd):
+        process_id = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(process_id))
+        if not process_id.value:
+            return ""
+
+        process_handle = kernel32.OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION, False, process_id.value
+        )
+        if not process_handle:
+            return ""
+
+        try:
+            buffer = ctypes.create_unicode_buffer(1024)
+            size = wintypes.DWORD(len(buffer))
+            if kernel32.QueryFullProcessImageNameW(
+                process_handle, 0, buffer, ctypes.byref(size)
+            ):
+                return os.path.basename(buffer.value).lower()
+        finally:
+            kernel32.CloseHandle(process_handle)
+        return ""
+
+    enum_windows_type = ctypes.WINFUNCTYPE(
+        wintypes.BOOL, wintypes.HWND, wintypes.LPARAM
+    )
+
+    deadline = time.time() + timeout
+    selected_hwnd = None
+
+    while time.time() < deadline:
+        windows = []
+
+        def window_callback(hwnd, _data):
+            if not user32.IsWindowVisible(hwnd):
+                return True
+            process_name = process_name_for_window(hwnd)
+            if process_name not in browser_processes:
+                return True
+
+            rect = RECT()
+            if user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+                width = max(0, rect.right - rect.left)
+                height = max(0, rect.bottom - rect.top)
+                area = width * height
+                if area > 0:
+                    windows.append((hwnd, area))
+            return True
+
+        window_callback_ref = enum_windows_type(window_callback)
+        user32.EnumWindows(window_callback_ref, 0)
+
+        if windows:
+            foreground = user32.GetForegroundWindow()
+            foreground_is_browser = any(hwnd == foreground for hwnd, _ in windows)
+            if foreground_is_browser:
+                selected_hwnd = foreground
+            else:
+                # Fallback: seleciona a maior janela visível do navegador.
+                selected_hwnd = max(windows, key=lambda item: item[1])[0]
+            break
+
+        time.sleep(0.35)
+
+    if not selected_hwnd:
+        print("Não localizei uma janela visível do navegador para mover.")
+        return False
+
+    left, top, right, bottom = secondary["rect"]
+    width = right - left
+    height = bottom - top
+
+    # Restaura, move para as coordenadas do monitor secundário e maximiza.
+    user32.ShowWindow(selected_hwnd, SW_RESTORE)
+    user32.SetWindowPos(
+        selected_hwnd, None, left, top, width, height, SWP_SHOWWINDOW
+    )
+    user32.ShowWindow(selected_hwnd, SW_MAXIMIZE)
+    user32.SetForegroundWindow(selected_hwnd)
+    print("Navegador reposicionado e maximizado no monitor secundário.")
+    return True
+
+
+
+def move_powerpoint_to_secondary_monitor(
+    timeout=18, stable_checks=4, minimum_watch_seconds=5.0
+):
+    """Move e mantém as janelas principais do PowerPoint no monitor secundário.
+
+    O PowerPoint pode criar a janela inicial alguns segundos depois do processo
+    (ou recriá-la após a tela de inicialização). Por isso, a rotina verifica a
+    posição repetidamente, em vez de mover apenas a primeira janela encontrada.
+    """
+    if sys.platform != "win32":
+        return False
+
+    user32 = ctypes.windll.user32
+    kernel32 = ctypes.windll.kernel32
+
+    # Preserva o tamanho correto dos identificadores de monitor em Windows 64 bits.
+    user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+    user32.MonitorFromWindow.restype = wintypes.HMONITOR
+
+    MONITORINFOF_PRIMARY = 1
+    MONITOR_DEFAULTTONEAREST = 2
+    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    SW_RESTORE = 9
+    SW_MAXIMIZE = 3
+    SWP_SHOWWINDOW = 0x0040
+
+    class RECT(ctypes.Structure):
+        _fields_ = [
+            ("left", wintypes.LONG),
+            ("top", wintypes.LONG),
+            ("right", wintypes.LONG),
+            ("bottom", wintypes.LONG),
+        ]
+
+    class MONITORINFO(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", wintypes.DWORD),
+            ("rcMonitor", RECT),
+            ("rcWork", RECT),
+            ("dwFlags", wintypes.DWORD),
+        ]
+
+    # Guarda tanto o identificador quanto as coordenadas do monitor secundário.
+    secondary = {"handle": None, "rect": None}
+    monitor_enum_type = ctypes.WINFUNCTYPE(
+        wintypes.BOOL,
+        wintypes.HMONITOR,
+        wintypes.HDC,
+        ctypes.POINTER(RECT),
+        wintypes.LPARAM,
+    )
+
+    def monitor_callback(hmonitor, _hdc, _rect_ptr, _data):
+        info = MONITORINFO()
+        info.cbSize = ctypes.sizeof(MONITORINFO)
+        if user32.GetMonitorInfoW(hmonitor, ctypes.byref(info)):
+            if not (info.dwFlags & MONITORINFOF_PRIMARY):
+                secondary["handle"] = hmonitor
+                secondary["rect"] = (
+                    info.rcMonitor.left,
+                    info.rcMonitor.top,
+                    info.rcMonitor.right,
+                    info.rcMonitor.bottom,
+                )
+                return False
+        return True
+
+    monitor_callback_ref = monitor_enum_type(monitor_callback)
+    user32.EnumDisplayMonitors(None, None, monitor_callback_ref, 0)
+    if secondary["rect"] is None:
+        print("Monitor secundário não encontrado para o PowerPoint.")
+        return False
+
+    def process_name_for_window(hwnd):
+        process_id = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(process_id))
+        if not process_id.value:
+            return ""
+
+        process_handle = kernel32.OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION, False, process_id.value
+        )
+        if not process_handle:
+            return ""
+
+        try:
+            buffer = ctypes.create_unicode_buffer(1024)
+            size = wintypes.DWORD(len(buffer))
+            if kernel32.QueryFullProcessImageNameW(
+                process_handle, 0, buffer, ctypes.byref(size)
+            ):
+                return os.path.basename(buffer.value).lower()
+        finally:
+            kernel32.CloseHandle(process_handle)
+        return ""
+
+    enum_windows_type = ctypes.WINFUNCTYPE(
+        wintypes.BOOL, wintypes.HWND, wintypes.LPARAM
+    )
+    started_at = time.monotonic()
+    deadline = started_at + timeout
+    stable_count = 0
+    moved_at_least_one = False
+    last_seen_windows = []
+
+    while time.monotonic() < deadline:
+        powerpoint_windows = []
+
+        def window_callback(hwnd, _data):
+            if not user32.IsWindowVisible(hwnd):
+                return True
+            if process_name_for_window(hwnd) != "powerpnt.exe":
+                return True
+
+            # Ignora splash screens e janelas auxiliares muito pequenas.
+            title_length = user32.GetWindowTextLengthW(hwnd)
+            if title_length <= 0:
+                return True
+
+            rect = RECT()
+            if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+                return True
+
+            width = max(0, rect.right - rect.left)
+            height = max(0, rect.bottom - rect.top)
+            if width * height >= 50000:
+                powerpoint_windows.append(hwnd)
+            return True
+
+        window_callback_ref = enum_windows_type(window_callback)
+        user32.EnumWindows(window_callback_ref, 0)
+        last_seen_windows = powerpoint_windows[:]
+
+        if powerpoint_windows:
+            foreground = user32.GetForegroundWindow()
+            # Move primeiro a janela ativa; depois, as demais janelas principais
+            # visíveis do PowerPoint, caso o Office tenha aberto mais de uma.
+            ordered_windows = sorted(
+                powerpoint_windows,
+                key=lambda hwnd: 0 if hwnd == foreground else 1,
+            )
+
+            left, top, right, bottom = secondary["rect"]
+            width = right - left
+            height = bottom - top
+
+            for hwnd in ordered_windows:
+                current_monitor = user32.MonitorFromWindow(
+                    hwnd, MONITOR_DEFAULTTONEAREST
+                )
+                if current_monitor != secondary["handle"]:
+                    user32.ShowWindow(hwnd, SW_RESTORE)
+                    user32.SetWindowPos(
+                        hwnd, None, left, top, width, height, SWP_SHOWWINDOW
+                    )
+                    user32.ShowWindow(hwnd, SW_MAXIMIZE)
+                    moved_at_least_one = True
+
+            # Confirma a posição real da janela, não apenas o retorno de SetWindowPos.
+            all_on_secondary = all(
+                user32.MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)
+                == secondary["handle"]
+                for hwnd in powerpoint_windows
+            )
+            if all_on_secondary:
+                stable_count += 1
+                if (
+                    stable_count >= stable_checks
+                    and time.monotonic() - started_at >= minimum_watch_seconds
+                ):
+                    # Mantém o PowerPoint em primeiro plano sem trocar a janela
+                    # escolhida durante a enumeração por uma janela antiga.
+                    if foreground in powerpoint_windows:
+                        user32.SetForegroundWindow(foreground)
+                    else:
+                        user32.SetForegroundWindow(ordered_windows[0])
+                    print("PowerPoint confirmado no monitor secundário.")
+                    return True
+            else:
+                stable_count = 0
+        else:
+            stable_count = 0
+
+        time.sleep(0.4)
+
+    # Última confirmação após o tempo de espera.
+    if last_seen_windows:
+        all_on_secondary = all(
+            user32.MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)
+            == secondary["handle"]
+            for hwnd in last_seen_windows
+            if user32.IsWindow(hwnd)
+        )
+        if all_on_secondary and moved_at_least_one:
+            print("PowerPoint reposicionado no monitor secundário.")
+            return True
+
+    print("Não foi possível confirmar o PowerPoint no monitor secundário.")
+    return False
 
 
 def main():
@@ -135,6 +575,7 @@ def main():
     mouse_controller = MouseController(smoothing=0.28, margin=0.08)
     word_controller = WordController()
     powerpoint_controller = PowerPointController()
+    presentation_manager = PresentationManager()
     email_controller = EmailController()
 
     # O modelo Google é a única fonte de classificação dos gestos.
@@ -147,31 +588,58 @@ def main():
     event_count = 0
     last_event = None
     event_history = deque(maxlen=5)
-    previous_time = time.perf_counter()
+    previous_loop_start = None
+    # Estado isolado do controle de rolagem; não interfere no movimento do cursor.
+    scroll_previous_y = None
+    scroll_accumulator = 0.0
     metrics_file, metrics_writer = create_metrics_file()
 
     print("\nGestuOS iniciado com reconhecimento exclusivo do modelo Google.")
     print("Mao fechada: trocar aplicacao por voz.")
     print("Indicador apontado: mover o ponteiro do mouse.")
     print("Navegador: V=clique esquerdo; joinha para baixo=clique direito;")
-    print("mao aberta=avancar pagina; joinha para cima=informar pagina por voz.")
+    print("mao aberta + movimento vertical=rolar pagina; joinha para cima=informar pagina por voz.")
     print("Word: joinha para cima=ditar; joinha para baixo=comandos de voz;")
     print("mao aberta=salvar; V=novo paragrafo.")
     print("PowerPoint: mao aberta=proximo slide; V=slide anterior;")
     print("joinha para cima=iniciar apresentacao; joinha para baixo=comandos de voz.")
-    print("PowerPoint por voz: sair da apresentacao, iniciar apresentacao,")
-    print("proximo slide, slide anterior, pausar apresentacao, tela preta e tela branca.")
+    print("PowerPoint: joinha para baixo ativa os comandos de voz.")
+    print("Para abrir um arquivo: diga abrir apresentacao seguido do nome.")
+    print("Demais comandos: sair, iniciar, proximo slide, slide anterior,")
+    print("pausar apresentacao, tela preta ou tela branca.")
     print("Pressione ESC para encerrar o GestuOS.\n")
 
     try:
         while True:
+            # Cadencia real entre quadros: inclui esperas de voz e acoes externas.
+            loop_start = time.perf_counter()
+            if previous_loop_start is None:
+                loop_fps = 0.0
+            else:
+                loop_elapsed = loop_start - previous_loop_start
+                loop_fps = 1.0 / loop_elapsed if loop_elapsed > 0 else 0.0
+            previous_loop_start = loop_start
+
+            # Comando/evento sao registrados somente no quadro em que ocorrem.
+            iteration_command = ""
+            iteration_command_success = ""
+            iteration_command_context = ""
+            iteration_event_context = ""
+
+            frame_read_start = time.perf_counter()
             success, frame = camera.read()
+            frame_read_ms = (time.perf_counter() - frame_read_start) * 1000.0
             if not success:
                 print("Erro na captura da imagem.")
                 break
 
+            vision_start = frame_read_start
             frame = cv2.flip(frame, 1)
+            recognition_start = time.perf_counter()
             recognition = recognizer.recognize(frame)
+            recognition_ms = (time.perf_counter() - recognition_start) * 1000.0
+            vision_ms = (time.perf_counter() - vision_start) * 1000.0
+            vision_fps = 1000.0 / vision_ms if vision_ms > 0 else 0.0
             landmarks = recognition["landmarks"]
             hand_detected = recognition["hand_detected"]
             google_gesture = recognition["google_gesture"]
@@ -205,7 +673,9 @@ def main():
                     detected_gesture if hand_detected else "UNKNOWN"
                 )
 
+            event_handling_start = time.perf_counter()
             if stable_result["event"] and not awaiting_neutral_after_voice:
+                iteration_event_context = current_context
                 event_count += 1
                 last_event = stable_result["event"]
                 event_history.appendleft(last_event)
@@ -228,6 +698,35 @@ def main():
                             launch_result = {"success": True, "message": "E-mail selecionado. Use o joinha para baixo para redigir e enviar."}
                         else:
                             launch_result = application_manager.launch_active_application()
+                            if launch_result.get("success") and current_context == "browser":
+                                # Reforça o posicionamento no monitor secundário.
+                                # A janela em primeiro plano é priorizada para
+                                # evitar mover uma janela antiga do navegador.
+                                moved_to_secondary = move_browser_to_secondary_monitor()
+                                if moved_to_secondary:
+                                    launch_result["message"] += (
+                                        " Navegador aberto na tela secundária."
+                                    )
+                                else:
+                                    launch_result["message"] += (
+                                        " Não foi possível confirmar o posicionamento "
+                                        "na tela secundária."
+                                    )
+                            elif launch_result.get("success") and current_context == "powerpoint":
+                                # O PowerPoint pode demorar mais para concluir a abertura.
+                                # Reposiciona a janela ativa após o ApplicationManager.
+                                moved_to_secondary = move_powerpoint_to_secondary_monitor(
+                                    timeout=18, stable_checks=4, minimum_watch_seconds=5.0
+                                )
+                                if moved_to_secondary:
+                                    launch_result["message"] += (
+                                        " PowerPoint aberto na tela secundária."
+                                    )
+                                else:
+                                    launch_result["message"] += (
+                                        " Não foi possível confirmar o posicionamento "
+                                        "do PowerPoint na tela secundária."
+                                    )
                         print(launch_result["message"])
                         last_command = {
                             "command": "ACTIVATE_APPLICATION",
@@ -265,12 +764,19 @@ def main():
                     gesture_to_release = "THUMBS_UP"
                     neutral_frames = 0
 
-                elif current_context == "browser" and last_event in ("THUMBS_DOWN", "VICTORY", "OPEN_HAND", "I_LOVE_YOU"):
+                elif current_context == "browser" and last_event == "OPEN_HAND":
+                    last_command = {
+                        "command": "SCROLL_CONTROL_ACTIVE",
+                        "recognized": True,
+                        "command_context": "browser"
+                    }
+                    print("Controle de rolagem ativado: mova a mao para cima ou para baixo.")
+
+                elif current_context == "browser" and last_event in ("THUMBS_DOWN", "VICTORY", "I_LOVE_YOU"):
                     browser_actions = {
                         "VICTORY": "LEFT_CLICK",
                         "THUMBS_DOWN": "RIGHT_CLICK",
-                        "OPEN_HAND": "FORWARD",
-                        "I_LOVE_YOU": "SCROLL_DOWN",
+                        "I_LOVE_YOU": "BACK",
                     }
                     action = browser_actions[last_event]
                     action_result = browser_controller.execute(action)
@@ -348,43 +854,74 @@ def main():
                     system_mode = "REDACTANDO_EMAIL"
                     stabilizer.reset()
 
-                    spoken_recipient = voice_recognition.listen(
-                        prompt="Diga o endereço de e-mail do destinatário. Exemplo: nome arroba gmail ponto com.",
-                        until_silence=True
+                    # Cada campo precisa ser confirmado antes de solicitar o próximo.
+                    recipient, recipient_ok = capture_confirmed_email_field(
+                        voice_recognition=voice_recognition,
+                        field_label="Destinatário",
+                        prompt=(
+                            "Diga o endereço de e-mail do destinatário. "
+                            "Exemplo: nome arroba gmail ponto com."
+                        ),
+                        normalizer=email_controller.normalize_recipient,
+                        validator=email_controller._valid_email
                     )
-                    print(f"Voz original do destinatário: {spoken_recipient!r}")
-                    recipient = email_controller.normalize_recipient(spoken_recipient)
-                    print(f"E-mail normalizado: {recipient!r}")
 
-                    if not recipient:
-                        print("Destinatário não reconhecido. Operação cancelada.")
-                        compose_result = {"success": False, "message": "Destinatário não reconhecido."}
+                    if not recipient_ok:
+                        compose_result = {
+                            "success": False,
+                            "message": "Envio cancelado durante a confirmação do destinatário."
+                        }
                     else:
-                        spoken_subject = voice_recognition.listen(
-                            prompt="Diga o assunto do e-mail.", until_silence=True
-                        )
-                        spoken_body = voice_recognition.listen(
-                            prompt="Diga o conteúdo da mensagem.", until_silence=True
+                        spoken_subject, subject_ok = capture_confirmed_email_field(
+                            voice_recognition=voice_recognition,
+                            field_label="Assunto",
+                            prompt="Diga o assunto do e-mail."
                         )
 
-                        if not spoken_subject or not spoken_body:
-                            compose_result = {"success": False, "message": "Assunto ou mensagem não reconhecidos. E-mail não enviado."}
+                        if not subject_ok:
+                            compose_result = {
+                                "success": False,
+                                "message": "Envio cancelado durante a confirmação do assunto."
+                            }
                         else:
-                            print("\nREVISÃO DO E-MAIL")
-                            print(f"Para: {recipient}")
-                            print(f"Assunto: {spoken_subject}")
-                            print(f"Mensagem: {spoken_body}")
-                            confirmation = voice_recognition.listen(
-                                prompt="Para enviar, diga confirmar envio. Para cancelar, diga cancelar.",
-                                until_silence=True
+                            spoken_body, body_ok = capture_confirmed_email_field(
+                                voice_recognition=voice_recognition,
+                                field_label="Mensagem",
+                                prompt="Diga o conteúdo da mensagem."
                             )
-                            normalized_confirmation = (confirmation or "").lower().strip()
-                            if any(term in normalized_confirmation for term in ("confirmar envio", "confirmo", "pode enviar", "enviar")) and not any(term in normalized_confirmation for term in ("não enviar", "nao enviar", "cancelar")):
-                                compose_result = email_controller.send_email(
-                                    recipient, spoken_subject, spoken_body
-                                )
+
+                            if not body_ok:
+                                compose_result = {
+                                    "success": False,
+                                    "message": "Envio cancelado durante a confirmação da mensagem."
+                                }
                             else:
-                                compose_result = {"success": False, "message": "Envio cancelado pelo usuário."}
+                                print("\nREVISÃO FINAL DO E-MAIL")
+                                print(f"Para: {recipient}")
+                                print(f"Assunto: {spoken_subject}")
+                                print(f"Mensagem: {spoken_body}")
+                                confirmation = voice_recognition.listen(
+                                    prompt=(
+                                        "Todos os campos foram confirmados. "
+                                        "Para enviar, diga 'confirmar envio'. "
+                                        "Para cancelar, diga 'cancelar'."
+                                    ),
+                                    until_silence=True
+                                )
+                                normalized_confirmation = normalize_voice_confirmation(
+                                    confirmation
+                                )
+                                if normalized_confirmation in (
+                                    "confirmar envio", "confirmo envio", "pode enviar", "enviar"
+                                ):
+                                    compose_result = email_controller.send_email(
+                                        recipient, spoken_subject, spoken_body
+                                    )
+                                else:
+                                    compose_result = {
+                                        "success": False,
+                                        "message": "Envio cancelado pelo usuário."
+                                    }
 
                     print(compose_result["message"])
                     last_command = {
@@ -401,15 +938,44 @@ def main():
                     stabilizer.reset()
                     spoken_command = voice_recognition.listen(
                         prompt=(
-                            "Diga um comando: sair da apresentação, iniciar apresentação, "
+                            "Diga um comando. Para abrir um arquivo, diga "
+                            "'abrir apresentação' e o nome da apresentação. "
+                            "Outros comandos: sair da apresentação, iniciar apresentação, "
                             "próximo slide, slide anterior, pausar apresentação, "
                             "tela preta ou tela branca."
                         ),
                         until_silence=True
                     )
-                    command_result = powerpoint_controller.execute_voice_command(
+
+                    normalized_command = PresentationManager.normalize(
                         spoken_command
                     )
+
+                    # A abertura de arquivos é tratada pelo PresentationManager.
+                    # Os demais comandos continuam no PowerPointController.
+                    if normalized_command.startswith((
+                        "abrir apresentacao",
+                        "abrir powerpoint",
+                        "abrir power point"
+                    )):
+                        command_result = presentation_manager.open_from_voice(
+                            spoken_command
+                        )
+                        if command_result.get("success"):
+                            moved_to_secondary = move_powerpoint_to_secondary_monitor()
+                            if moved_to_secondary:
+                                command_result["message"] += (
+                                    " Janela posicionada no monitor secundário."
+                                )
+                            else:
+                                command_result["message"] += (
+                                    " Não foi possível confirmar o posicionamento "
+                                    "no monitor secundário."
+                                )
+                    else:
+                        command_result = powerpoint_controller.execute_voice_command(
+                            spoken_command
+                        )
                     print(command_result["message"])
                     last_command = {
                         "command": "POWERPOINT_VOICE_COMMAND",
@@ -445,14 +1011,74 @@ def main():
                     }
                     print(f"Gesto {last_event} reconhecido, sem acao neste contexto.")
 
-            current_time = time.perf_counter()
-            elapsed = current_time - previous_time
-            fps = 1 / elapsed if elapsed > 0 else 0
-            previous_time = current_time
+                # Mantem no CSV apenas o comando deste evento; last_command segue
+                # sendo usado no painel como historico do ultimo comando.
+                if last_command:
+                    iteration_command = last_command.get("command") or ""
+                    if iteration_command:
+                        iteration_command_success = last_command.get("recognized", "")
+                        iteration_command_context = last_command.get("command_context") or ""
+
+            event_handling_ms = (time.perf_counter() - event_handling_start) * 1000.0
+
+            # A mao aberta funciona como controle continuo de rolagem apenas
+            # no contexto do navegador. Deslocar a palma para baixo rola a pagina
+            # para baixo; deslocar para cima faz o inverso.
+            scrolling_active = (
+                current_context == "browser"
+                and not awaiting_neutral_after_voice
+                and hand_detected
+                and detected_gesture == "OPEN_HAND"
+                and stable_result["active_gesture"] == "OPEN_HAND"
+            )
+
+            if scrolling_active:
+                palm_y = get_palm_center_y(landmarks)
+                if palm_y is not None:
+                    if scroll_previous_y is not None:
+                        delta_y = palm_y - scroll_previous_y
+                        # Filtra tremores muito pequenos da webcam.
+                        if abs(delta_y) >= 0.001:
+                            # Aumenta a sensibilidade porque a área útil de movimento
+                            # da mão diante da webcam é relativamente curta.
+                            # Um deslocamento vertical pequeno agora gera mais rolagem.
+                            scroll_accumulator += -delta_y * 800.0
+                            scroll_steps = int(scroll_accumulator)
+                            # Permite deslocamentos maiores por quadro, mantendo
+                            # um limite para evitar saltos excessivamente bruscos.
+                            scroll_steps = max(-300, min(300, scroll_steps))
+
+                            if scroll_steps != 0:
+                                scroll_result = browser_controller.scroll_by(scroll_steps)
+                                iteration_command = "SCROLL_UP" if scroll_steps > 0 else "SCROLL_DOWN"
+                                iteration_command_success = scroll_result["success"]
+                                iteration_command_context = "browser"
+                                if not scroll_result["success"]:
+                                    print(scroll_result["message"])
+                                else:
+                                    last_command = {
+                                        "command": iteration_command,
+                                        "recognized": True,
+                                        "command_context": "browser"
+                                    }
+                                scroll_accumulator -= scroll_steps
+                    scroll_previous_y = palm_y
+            else:
+                scroll_previous_y = None
+                scroll_accumulator = 0.0
+
+            # fps mede captura + visao; loop_fps mede a cadencia efetiva,
+            # incluindo eventuais bloqueios de reconhecimento de voz.
+            fps = vision_fps
 
             metrics_writer.writerow([
                 datetime.now().isoformat(timespec="milliseconds"),
                 round(fps, 2),
+                round(loop_fps, 2),
+                round(vision_ms, 2),
+                round(frame_read_ms, 2),
+                round(recognition_ms, 2),
+                round(event_handling_ms, 2),
                 hand_detected,
                 google_gesture,
                 detected_gesture,
@@ -461,9 +1087,11 @@ def main():
                 stable_result["count"],
                 stable_result["active_gesture"],
                 stable_result["event"],
+                iteration_event_context,
                 current_context,
-                last_command["command"] if last_command else "",
-                last_command["recognized"] if last_command else False,
+                iteration_command,
+                iteration_command_success,
+                iteration_command_context,
                 mouse_active
             ])
 
