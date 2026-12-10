@@ -2,6 +2,7 @@ import ctypes
 import platform
 import re
 import time
+import unicodedata
 from urllib.parse import quote_plus
 
 
@@ -98,10 +99,92 @@ class BrowserController:
         position = self.pyautogui.position()
         return f"clique {button} enviado em ({position.x}, {position.y})"
 
+    @staticmethod
+    def _remove_accents(value):
+        normalized = unicodedata.normalize("NFD", value)
+        return "".join(
+            char for char in normalized
+            if unicodedata.category(char) != "Mn"
+        )
+
+    @classmethod
+    def _normalize_spoken_url(cls, spoken_text):
+        """
+        Converte domínios ditados em voz para o formato de URL.
+
+        Exemplo:
+        "faculdade matias machline ponto org ponto br"
+        -> "faculdadematiasmachline.org.br"
+        """
+        text = " ".join((spoken_text or "").strip().split())
+        if not text:
+            return "", False
+
+        # Mantém URLs digitadas/ditadas com esquema explícito.
+        if re.match(r"^https?://", text, flags=re.IGNORECASE):
+            return text.replace(" ", ""), True
+
+        plain = cls._remove_accents(text.lower())
+
+        # Se o usuário pediu explicitamente uma pesquisa, não tratar como URL.
+        search_prefixes = ("pesquisar ", "pesquisa ", "buscar ", "busque ", "procure ")
+        for prefix in search_prefixes:
+            if plain.startswith(prefix):
+                return text[len(prefix):].strip(), False
+
+        # "ponto" falado representa o separador de domínio.
+        spoken_dot = bool(re.search(r"\bponto\b", plain))
+        candidate = re.sub(r"\bponto\b", ".", plain)
+
+        # Aceita também "www ponto exemplo ponto com".
+        candidate = re.sub(r"\s*\.\s*", ".", candidate)
+        candidate = re.sub(r"^www\s*\.", "www.", candidate)
+
+        # TLDs comuns no Brasil e domínios internacionais.
+        known_tlds = (
+            "com.br", "org.br", "edu.br", "gov.br", "net.br",
+            "mil.br", " jus.br", "leg.br", "mp.br", "art.br",
+            "com", "org", "net", "edu", "gov", "mil", "int",
+            "io", "ai", "app", "dev", "info", "online", "site",
+            "br"
+        )
+        known_tlds = tuple(tld.strip() for tld in known_tlds)
+
+        has_known_suffix = any(
+            candidate.endswith("." + tld) for tld in known_tlds
+        )
+
+        # Um endereço com "ponto" falado + TLD conhecido é tratado como domínio.
+        # Remove espaços internos dos nomes, pois domínios não admitem espaços.
+        if spoken_dot and has_known_suffix:
+            candidate = re.sub(r"\s+", "", candidate)
+            candidate = re.sub(r"^https?://", "", candidate)
+            if candidate.startswith("www.") or "." in candidate:
+                return candidate, True
+
+        # Reconhece também domínios em que o reconhecimento de voz preservou
+        # espaços entre as palavras, mas manteve os pontos do endereço.
+        # Ex.: "faculdade Matias machline.org.br" ->
+        #      "faculdadematiasmachline.org.br".
+        compact = re.sub(r"\s+", "", plain)
+        has_domain_suffix = any(
+            compact.endswith("." + tld) for tld in known_tlds
+        )
+        # Só compacta quando o texto termina no domínio; assim, uma pesquisa
+        # como "faculdade matias machline.org.br inscrição" continua sendo busca.
+        if "." in compact and has_domain_suffix and plain.rstrip().endswith(
+            tuple("." + tld for tld in known_tlds)
+        ):
+            return compact, True
+
+        return text, False
+
     def open_page_from_voice(self, spoken_text):
         """
         Abre um endereço informado por voz ou pesquisa o texto no Google.
-        Domínios sem esquema recebem https:// automaticamente.
+
+        Palavras como "ponto" são convertidas em separadores de domínio.
+        Pesquisas podem ser explicitadas com "pesquisar" ou "buscar".
         """
         if not spoken_text or not spoken_text.strip():
             return {
@@ -109,30 +192,20 @@ class BrowserController:
                 "message": "Nenhum endereço ou termo de pesquisa foi reconhecido."
             }
 
-        text = " ".join(spoken_text.strip().split())
-        normalized = text.lower()
+        destination, is_url = self._normalize_spoken_url(spoken_text)
 
-        looks_like_url = (
-            re.match(r"^(https?://)", normalized) is not None
-            or re.match(r"^(www\.)", normalized) is not None
-            or (
-                " " not in normalized
-                and "." in normalized
-                and not normalized.startswith(".")
-            )
-        )
-
-        if looks_like_url:
-            url = text
+        if is_url:
+            url = destination
             if not url.lower().startswith(("http://", "https://")):
                 url = "https://" + url
             target = url
-            description = f"Endereço solicitado: {text}"
+            description = f"Endereço solicitado: {url}"
         else:
-            target = "https://www.google.com/search?q=" + quote_plus(text)
-            description = f"Pesquisa solicitada: {text}"
+            target = "https://www.google.com/search?q=" + quote_plus(destination)
+            description = f"Pesquisa solicitada: {destination}"
 
         try:
+            # Usa a janela já aberta: mantém o navegador no monitor secundário.
             self.pyautogui.hotkey("ctrl", "l")
             self.pyautogui.write(target, interval=0.015)
             self.pyautogui.press("enter")

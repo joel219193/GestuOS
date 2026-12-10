@@ -555,7 +555,7 @@ def move_powerpoint_to_secondary_monitor(
     return False
 
 
-def main():
+def main(frame_callback=None, stop_event=None):
     camera = cv2.VideoCapture(0, cv2.CAP_DSHOW)
     camera.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
     camera.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
@@ -607,10 +607,13 @@ def main():
     print("Para abrir um arquivo: diga abrir apresentacao seguido do nome.")
     print("Demais comandos: sair, iniciar, proximo slide, slide anterior,")
     print("pausar apresentacao, tela preta ou tela branca.")
-    print("Pressione ESC para encerrar o GestuOS.\n")
+    if frame_callback is None:
+        print("Pressione ESC para encerrar o GestuOS.\n")
+    else:
+        print("Use o botao PARAR da interface para encerrar o GestuOS.\n")
 
     try:
-        while True:
+        while stop_event is None or not stop_event.is_set():
             # Cadencia real entre quadros: inclui esperas de voz e acoes externas.
             loop_start = time.perf_counter()
             if previous_loop_start is None:
@@ -792,9 +795,10 @@ def main():
                     stabilizer.reset()
                     spoken_text = voice_recognition.listen(
                         prompt=(
-                            "Dite o texto. Para pontuação, diga: vírgula, "
-                            "ponto final, dois pontos, ponto e vírgula ou "
-                            "novo parágrafo."
+                            "Dite o texto. Para pontuação, diga: vírgula, ponto, "
+                            "ponto parágrafo, dois pontos, ponto e vírgula, "
+                            "interrogação, exclamação, abre parênteses ou "
+                            "fecha parênteses."
                         ),
                         until_silence=True
                     )
@@ -816,8 +820,8 @@ def main():
                         prompt=(
                             "Diga um comando. Exemplos: salvar documento, fechar Word, "
                             "enter, novo paragrafo, nova linha, desfazer, refazer, copiar, "
-                            "recortar, colar, selecionar tudo, imprimir, localizar, "
-                            "negrito, italico ou sublinhado."
+                            "recortar, colar, selecionar tudo, imprimir, substituir, "
+                            "tab, negrito, italico ou sublinhado."
                         ),
                         until_silence=True
                     )
@@ -847,6 +851,15 @@ def main():
                     last_command = {
                         "command": "NEW_PARAGRAPH",
                         "recognized": paragraph_result["success"],
+                        "command_context": "text_editor"
+                    }
+
+                elif current_context == "text_editor" and last_event == "I_LOVE_YOU":
+                    escape_result = word_controller.press_escape()
+                    print(escape_result["message"])
+                    last_command = {
+                        "command": "ESCAPE",
+                        "recognized": escape_result["success"],
                         "command_context": "text_editor"
                     }
 
@@ -887,7 +900,11 @@ def main():
                             spoken_body, body_ok = capture_confirmed_email_field(
                                 voice_recognition=voice_recognition,
                                 field_label="Mensagem",
-                                prompt="Diga o conteúdo da mensagem."
+                                prompt=(
+                                "Diga o conteúdo da mensagem. Para pontuação, fale: vírgula, "
+                                "ponto, ponto final, ponto parágrafo, dois pontos, ponto e vírgula, "
+                                "interrogação, exclamação, abre parênteses ou fecha parênteses."
+                            )
                             )
 
                             if not body_ok:
@@ -896,6 +913,7 @@ def main():
                                     "message": "Envio cancelado durante a confirmação da mensagem."
                                 }
                             else:
+                                spoken_body = email_controller.format_dictation(spoken_body)
                                 print("\nREVISÃO FINAL DO E-MAIL")
                                 print(f"Para: {recipient}")
                                 print(f"Assunto: {spoken_subject}")
@@ -1102,16 +1120,20 @@ def main():
                 system_mode, application_manager.get_active_application(),
                 mouse_active
             )
-            cv2.imshow("GestuOS - Monitoramento", frame)
-
-            if cv2.waitKey(1) & 0xFF == 27:
-                break
+            if frame_callback is not None:
+                # Envia para a GUI o quadro ja processado pelo GestuOS.
+                frame_callback(frame.copy())
+            else:
+                cv2.imshow("GestuOS - Monitoramento", frame)
+                if cv2.waitKey(1) & 0xFF == 27:
+                    break
 
     finally:
         camera.release()
         recognizer.close()
         metrics_file.close()
-        cv2.destroyAllWindows()
+        if frame_callback is None:
+            cv2.destroyAllWindows()
         print("\nGestuOS finalizado.")
         print(f"Total de eventos: {event_count}")
         print("Metricas salvas em CSV.")
