@@ -25,12 +25,16 @@ htmlcov/
 .DS_Store
 Thumbs.db
 
-# Backups locais de arquivos Python
-/1132main.py
-/1200main.py
-/2511-1812main.py
-/2511-1836main.py
-/src/1132browser_controller.py
-
 # Registros experimentais de métricas
 /data/resultados/*.csv
+
+# Backups locais
+/bkps/
+
+# Arquivos temporários do Office
+~$*.pptx
+~$*.docx
+~$*.xlsx
+
+# Pacote temporário de auditoria
+/estrutura.zip

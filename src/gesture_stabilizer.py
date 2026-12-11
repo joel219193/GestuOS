@@ -10,7 +10,7 @@ class GestureStabilizer:
       quadros antes de aceitar um novo gesto.
     """
 
-    def __init__(self, stable_frames=5, release_frames=5):
+    def __init__(self, stable_frames=10, release_frames=5):
         self.stable_frames = stable_frames
         self.release_frames = release_frames
         self.candidate_gesture = None

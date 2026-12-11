@@ -2,7 +2,7 @@ from src.gesture_stabilizer import GestureStabilizer
 
 
 stabilizer = GestureStabilizer(
-    stable_frames=5,
+    stable_frames=10,
     release_frames=5
 )
 

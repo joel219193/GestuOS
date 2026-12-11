@@ -1,117 +1,173 @@
 # GestuOS
 
-### Sistema de Interação Computacional por Reconhecimento de Gestos Manuais
+## Sistema de Interação Computacional por Gestos e Comandos de Voz
 
-O **GestuOS** é um projeto acadêmico de desenvolvimento de um sistema de interação humano-computador baseado no reconhecimento de gestos manuais por meio de visão computacional.
+O **GestuOS** é um sistema acadêmico de interação humano-computador que combina reconhecimento de gestos manuais e comandos de voz para controlar aplicações e executar ações no computador.
 
-A proposta é permitir que usuários executem comandos e interajam com o computador utilizando movimentos e posições das mãos capturados por uma câmera.
+O projeto utiliza Python, visão computacional e reconhecimento de fala. A proposta é oferecer uma forma alternativa e complementar de interação, na qual os gestos acionam comandos e a voz permite informar conteúdos ou instruções mais elaboradas.
 
-O projeto utiliza Python e bibliotecas de visão computacional e aprendizado de máquina para detectar mãos, identificar gestos e, futuramente, associá-los a ações configuráveis no sistema operacional.
+> O GestuOS utiliza o modelo pré-treinado Google MediaPipe Gesture Recognizer. O projeto não desenvolve nem treina um modelo próprio de inteligência artificial.
 
----
+## Funcionalidades
 
-## Objetivo
+- Captura de vídeo por webcam e reconhecimento de gestos manuais.
+- Estabilização temporal dos gestos: são exigidos 10 quadros consecutivos para validar um gesto; a liberação utiliza 5 quadros.
+- Reconhecimento de comandos de voz em português brasileiro (`pt-BR`).
+- Gerenciamento de contexto para interpretar os gestos conforme a aplicação ativa.
+- Controle de aplicações por gestos e voz.
+- Interface gráfica para iniciar, acompanhar e encerrar o runtime do GestuOS.
+- Registro de eventos e geração de métricas em arquivos CSV na pasta `data/resultados/`.
 
-Desenvolver um sistema modular de reconhecimento de gestos manuais capaz de interpretar movimentos realizados diante de uma câmera e transformá-los em comandos computacionais.
+## Aplicações e comandos
 
-O desenvolvimento busca avaliar aspectos como:
+Os comandos disponíveis dependem do contexto ativo. Os principais fluxos implementados são:
 
-- Precisão no reconhecimento dos gestos.
-- Tempo de resposta do sistema.
-- Estabilidade durante a execução.
-- Desempenho computacional.
-- Influência das condições de iluminação e posicionamento das mãos.
-- Possibilidades de aplicação em interfaces de interação humano-computador.
+### Troca de aplicação
 
-## Tecnologias utilizadas
+- `CLOSED_FIST`: solicita a troca de aplicação.
+- Em seguida, o usuário informa por voz a aplicação desejada: navegador, Word, PowerPoint ou e-mail.
 
-| Tecnologia | Aplicação |
+### Navegador
+
+- `Pointing_Up`: movimenta o cursor.
+- `VICTORY`: clique esquerdo.
+- `THUMBS_DOWN`: clique direito.
+- `OPEN_HAND`: ativa a rolagem vertical.
+- `I_LOVE_YOU`: retorna à página anterior.
+- `THUMBS_UP`: solicita por voz um endereço ou uma pesquisa.
+
+O sistema trata endereços ditados com a palavra “ponto” e permite solicitar pesquisas por voz.
+
+### Microsoft Word
+
+- `THUMBS_UP`: inicia o ditado.
+- `THUMBS_DOWN`: ativa o modo de comandos de voz.
+- `OPEN_HAND`: salva o documento.
+- `VICTORY`: insere novo parágrafo.
+- `I_LOVE_YOU`: executa a tecla `Esc`.
+
+Durante o ditado, há tratamento de comandos de pontuação, incluindo vírgula, ponto, ponto parágrafo, dois-pontos, ponto e vírgula, interrogação, exclamação e parênteses. Entre os comandos de voz disponíveis estão “substituir” e “tecla Tab”.
+
+### PowerPoint
+
+- `THUMBS_DOWN`: ativa o fluxo de seleção de uma apresentação disponível na pasta `apresentacoes`, por comando de voz.
+- `THUMBS_UP`: inicia a apresentação que foi aberta.
+- `OPEN_HAND`: avança um slide.
+- `VICTORY`: retorna ao slide anterior.
+
+### E-mail
+
+- `THUMBS_DOWN`: inicia a composição por voz.
+- O usuário informa destinatário, assunto e corpo da mensagem.
+- O sistema solicita confirmação dos campos e apresenta uma revisão antes do envio.
+- O envio só ocorre após confirmação explícita.
+
+## Tecnologias
+
+| Tecnologia | Utilização |
 |---|---|
 | Python | Linguagem principal |
 | OpenCV | Captura e processamento de imagens |
-| MediaPipe | Detecção e rastreamento das mãos |
+| Google MediaPipe Gesture Recognizer | Reconhecimento de gestos manuais |
 | NumPy | Operações numéricas |
-| Git | Controle de versão |
-| GitHub | Hospedagem e gerenciamento do código |
+| SpeechRecognition | Interface de reconhecimento de fala |
+| SoundDevice | Captura de áudio pelo microfone |
+| PyAutoGUI | Automação de teclado e mouse |
+| PySide6 | Interface gráfica |
+| Git e GitHub | Controle de versão e hospedagem do código |
 
-## Arquitetura do projeto
-
-O GestuOS está sendo desenvolvido com uma arquitetura modular, buscando separar as responsabilidades de captura de imagens, rastreamento das mãos, reconhecimento de gestos e execução de comandos.
-
-Estrutura atual:
+## Estrutura do projeto
 
 ```text
 GestuOS/
-├── docs/
-│   ├── pesquisa/
-│   ├── fundamentacao/
-│   ├── arquitetura/
-│   └── resultados/
-├── src/
-│   ├── __init__.py
-│   ├── hand_tracking.py
-│   └── gesture_recognition.py
-├── tests/
-│   ├── teste_camera.py
-│   ├── teste_hand_tracking.py
-│   └── teste_gesture_recognition.py
+├── gui/                         # Componentes da interface gráfica
+├── models/                      # Modelo MediaPipe utilizado pelo sistema
+├── src/                         # Reconhecimento, voz e controladores
 ├── data/
-├── requirements.txt
-├── README.md
-└── main.py
+│   └── resultados/              # Métricas geradas durante a execução
+├── gui_main.py                  # Ponto de entrada oficial da interface gráfica
+├── main.py                      # Runtime e lógica principal do GestuOS
+├── requirements.txt             # Dependências Python
+├── .env                         # Credenciais locais (não versionar)
+├── .gitignore
+├── .gitattributes
+└── README.md
 ```
 
-## Funcionalidades implementadas
+O arquivo `gui_main.py` é o inicializador recomendado para uso. Ele apresenta a interface gráfica e aciona o runtime implementado em `main.py`. O arquivo `main.py` é mantido como núcleo do sistema e também possui ponto de entrada próprio para execução independente.
 
-Até o momento, foram desenvolvidos:
+## Requisitos
 
-- Captura de imagens em tempo real por webcam.
-- Detecção e rastreamento das mãos utilizando MediaPipe.
-- Identificação dos 21 pontos de referência (landmarks) da mão.
-- Reconhecimento inicial de gestos manuais:
-  - Mão aberta (`OPEN_HAND`).
-  - Punho fechado (`CLOSED_FIST`).
-  - Polegar para cima (`THUMBS_UP`).
-  - Pinça entre polegar e indicador (`PINCH_INDEX`).
-  - Pinça entre polegar e dedo médio (`PINCH_MIDDLE`).
-  - Gesto não identificado (`UNKNOWN`).
+- Windows 10 ou 11.
+- Python 3.11.
+- Webcam.
+- Microfone.
+- Conexão com a internet para o reconhecimento de fala do Google.
+- Microsoft Word e PowerPoint instalados para utilizar as respectivas integrações.
+- Modelo `models/gesture_recognizer.task` presente no caminho esperado pelo projeto.
 
-## Etapas futuras
+## Instalação
 
-O desenvolvimento seguirá uma abordagem incremental, contemplando:
+Abra o PowerShell na pasta raiz do projeto e execute:
 
-1. Aprimoramento da precisão e estabilidade do reconhecimento de gestos.
-2. Implementação de mecanismos de estabilização temporal.
-3. Associação dos gestos a comandos do sistema operacional.
-4. Desenvolvimento de uma interface de configuração.
-5. Avaliação de desempenho e realização de testes experimentais.
-6. Documentação dos resultados e elaboração da monografia.
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+```
 
-## Avaliação experimental
+Se o PowerShell impedir a ativação do ambiente virtual por política de execução, utilize o comando abaixo para liberar a execução apenas na sessão atual:
 
-O desempenho do sistema será investigado por meio de experimentos e métricas como:
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+```
 
-- Frames por segundo (FPS).
-- Latência de processamento.
-- Tempo de inferência.
-- Taxa de reconhecimento correto.
-- Ocorrência de falsos positivos.
-- Consumo de recursos computacionais.
+## Configuração do envio de e-mail
 
-Os resultados serão registrados e analisados ao longo do desenvolvimento.
+O envio de e-mails utiliza o Gmail SMTP. Crie um arquivo `.env` na raiz do projeto com as seguintes variáveis:
+
+```dotenv
+GESTUOS_EMAIL_USER=seu_email@gmail.com
+GESTUOS_EMAIL_APP_PASSWORD=sua_senha_de_aplicativo
+```
+
+Utilize uma senha de aplicativo do Google, quando exigida pela configuração da conta. **Não compartilhe nem versione o arquivo `.env`**. O `.gitignore` do projeto deve mantê-lo fora do Git.
+
+## Execução
+
+Para iniciar a interface gráfica oficial:
+
+```powershell
+python gui_main.py
+```
+
+O runtime principal também pode ser iniciado diretamente:
+
+```powershell
+python main.py
+```
+
+## Métricas e resultados
+
+Durante a execução, o GestuOS gera arquivos CSV na pasta `data/resultados/`. Esses arquivos registram informações de execução, reconhecimento, estabilização, eventos e comandos. Os resultados são utilizados para acompanhamento e análise experimental.
+
+Os arquivos CSV gerados localmente são ignorados pelo Git conforme a configuração atual do `.gitignore`. Preserve separadamente os resultados que forem selecionados para análise ou anexos acadêmicos.
+
+## Limitações conhecidas
+
+- O reconhecimento de fala utiliza o serviço Google e depende de conexão com a internet.
+- A qualidade do reconhecimento de gestos pode variar conforme iluminação, enquadramento, distância e posicionamento da mão.
+- As automações de teclado, mouse e aplicações foram desenvolvidas para o ambiente Windows e dependem da disponibilidade e configuração dos aplicativos controlados.
+- O envio de e-mail depende de credenciais válidas e da configuração de segurança da conta Gmail.
+- O sistema foi validado funcionalmente em ambiente controlado; os testes realizados não equivalem a uma avaliação formal de usabilidade com participantes.
 
 ## Contexto acadêmico
 
-O GestuOS dá continuidade a uma experiência acadêmica anterior com reconhecimento de gestos manuais por visão computacional.
+O GestuOS foi desenvolvido como trabalho acadêmico na área de interação humano-computador. Sua contribuição está na integração funcional de reconhecimento de gestos e comandos de voz em uma arquitetura modular, com estabilização temporal, gerenciamento de contexto e controladores para aplicações de uso cotidiano.
 
-O protótipo anterior serve como referência para a evolução da solução, que está sendo reorganizada e ampliada com uma arquitetura modular, novos mecanismos de reconhecimento e uma metodologia de avaliação experimental.
-
-## Status do projeto
-
-**Em desenvolvimento.**
-
-Este repositório registra a evolução do projeto, suas implementações e os resultados obtidos durante as etapas de desenvolvimento.
+O projeto não propõe um novo algoritmo de reconhecimento nem um modelo próprio de inteligência artificial. Ele demonstra a viabilidade técnica de combinar tecnologias existentes em uma solução integrada.
 
 ---
 
-*GestuOS — Interação computacional por meio de gestos manuais.*
+**GestuOS — Sistema de Interação Computacional por Gestos e Comandos de Voz.**

@@ -70,6 +70,60 @@ class EmailController:
         return text.strip(".,;:")
 
     @staticmethod
+    def format_dictation(text):
+        """Converte comandos de pontuação falados em texto para o corpo do e-mail."""
+        if not text:
+            return ""
+
+        # Mantém a grafia original do texto, mas reconhece comandos com ou sem acento.
+        normalized = text.strip()
+        paragraph_marker = "__GESTUOS_PARAGRAPH_BREAK__"
+        replacements = [
+            ("ponto de interrogacao", "?"),
+            ("ponto de exclamacao", "!"),
+            ("ponto e virgula", ";"),
+            ("ponto paragrafo", "." + paragraph_marker),
+            ("novo paragrafo", paragraph_marker),
+            ("nova linha", paragraph_marker),
+            ("ponto final", "."),
+            ("dois pontos", ":"),
+            ("abre parenteses", "("),
+            ("fecha parenteses", ")"),
+            ("virgula", ","),
+            ("ponto", "."),
+        ]
+
+        accent_classes = {
+            "a": "aáàâãä", "e": "eéèêë", "i": "iíìîï",
+            "o": "oóòôõö", "u": "uúùûü",
+        }
+        for phrase, symbol in sorted(replacements, key=lambda item: len(item[0]), reverse=True):
+            phrase_pattern = "".join(
+                f"[{accent_classes[char]}]" if char in accent_classes else re.escape(char)
+                for char in phrase
+            )
+            normalized = re.sub(
+                rf"(?<!\w){phrase_pattern}(?!\w)",
+                lambda _match, value=symbol: value,
+                normalized,
+                flags=re.IGNORECASE,
+            )
+
+        # Ajusta espaços ao redor da pontuação e dos parênteses.
+        normalized = re.sub(r"\s+([,.;:!?])", r"\1", normalized)
+        normalized = re.sub(r"\(\s+", "(", normalized)
+        normalized = re.sub(r"\s+\)", ")", normalized)
+        normalized = re.sub(r"([,;:!?])(?=\S)", r"\1 ", normalized)
+        normalized = re.sub(r"\.(?=\S)", ". ", normalized)
+        normalized = re.sub(r"[ \t]{2,}", " ", normalized)
+        normalized = re.sub(
+            r" *" + re.escape(paragraph_marker) + r" *",
+            "\n",
+            normalized,
+        )
+        return normalized.strip()
+
+    @staticmethod
     def _valid_email(address):
         parsed_name, parsed_address = parseaddr(address or "")
         return bool(
@@ -90,6 +144,7 @@ class EmailController:
             return {"success": False, "message": f"Endereço de e-mail inválido: {recipient}"}
         if not subject or not subject.strip():
             return {"success": False, "message": "O assunto não pode ficar vazio."}
+        body = self.format_dictation(body)
         if not body or not body.strip():
             return {"success": False, "message": "A mensagem não pode ficar vazia."}
 

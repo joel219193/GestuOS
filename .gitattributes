@@ -1,0 +1,13 @@
+# Arquivos Python
+*.py text eol=lf
+
+# Arquivos de documentação
+*.md text eol=lf
+
+# Arquivos de dependências
+*.txt text eol=lf
+
+# Arquivos de configuração
+*.json text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
