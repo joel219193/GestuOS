@@ -179,6 +179,66 @@ class BrowserController:
 
         return text, False
 
+    def _paste_text(self, text):
+        """Cola texto Unicode pelo clipboard nativo no Windows.
+
+        Isso evita que caracteres especiais de URLs (como ?) sejam perdidos
+        pelo PyAutoGUI em layouts de teclado diferentes do padrão US.
+        """
+        if not self._windows:
+            self.pyautogui.write(text, interval=0.015)
+            return
+
+        CF_UNICODETEXT = 13
+        GMEM_MOVEABLE = 0x0002
+        user32 = self._user32
+        kernel32 = ctypes.windll.kernel32
+        encoded = text.encode("utf-16-le") + b"\x00\x00"
+
+        # Define assinaturas para evitar truncamento de handles em Windows 64-bit.
+        kernel32.GlobalAlloc.restype = ctypes.c_void_p
+        kernel32.GlobalAlloc.argtypes = [ctypes.c_uint, ctypes.c_size_t]
+        kernel32.GlobalLock.restype = ctypes.c_void_p
+        kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
+        kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+        user32.SetClipboardData.restype = ctypes.c_void_p
+        user32.SetClipboardData.argtypes = [ctypes.c_uint, ctypes.c_void_p]
+
+        memory = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(encoded))
+        if not memory:
+            raise ctypes.WinError()
+
+        pointer = kernel32.GlobalLock(memory)
+        if not pointer:
+            kernel32.GlobalFree(memory)
+            raise ctypes.WinError()
+
+        ctypes.memmove(pointer, encoded, len(encoded))
+        kernel32.GlobalUnlock(memory)
+
+        opened = False
+        try:
+            for _ in range(10):
+                if user32.OpenClipboard(None):
+                    opened = True
+                    break
+                time.sleep(0.05)
+            if not opened:
+                raise RuntimeError("Não foi possível acessar a área de transferência.")
+
+            user32.EmptyClipboard()
+            if not user32.SetClipboardData(CF_UNICODETEXT, memory):
+                raise ctypes.WinError()
+            # A propriedade da memória passa para o sistema após SetClipboardData.
+            memory = None
+        finally:
+            if opened:
+                user32.CloseClipboard()
+            if memory:
+                kernel32.GlobalFree(memory)
+
+        self.pyautogui.hotkey("ctrl", "v")
+
     def open_page_from_voice(self, spoken_text):
         """
         Abre um endereço informado por voz ou pesquisa o texto no Google.
@@ -207,7 +267,7 @@ class BrowserController:
         try:
             # Usa a janela já aberta: mantém o navegador no monitor secundário.
             self.pyautogui.hotkey("ctrl", "l")
-            self.pyautogui.write(target, interval=0.015)
+            self._paste_text(target)
             self.pyautogui.press("enter")
             return {"success": True, "message": description}
         except Exception as error:

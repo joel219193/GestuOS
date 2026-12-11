@@ -104,7 +104,7 @@ class WordController:
             "\r\n",
             normalized,
         )
-        return normalized.strip()
+        return normalized.strip(" \t")
 
     @staticmethod
     def _set_windows_clipboard_unicode(text):

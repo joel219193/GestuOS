@@ -30,3 +30,11 @@ Thumbs.db
 
 # Backups locais
 /bkps/
+
+# Arquivos temporários do Office
+~$*.pptx
+~$*.docx
+~$*.xlsx
+
+# Pacote temporário de auditoria
+/estrutura.zip

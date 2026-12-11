@@ -93,7 +93,7 @@ def draw_panel(
     draw_text(frame, f"Confianca: {confidence:.2f}", (25, 205))
     draw_text(frame, f"Ponteiro: {'ATIVO' if mouse_active else 'INATIVO'}", (25, 235), (0, 255, 0) if mouse_active else (150, 150, 150))
     draw_text(frame, f"Candidato: {stable_result['candidate'] or 'Nenhum'}", (25, 275))
-    draw_text(frame, f"Estabilizacao: {stable_result['count']}/5", (25, 305))
+    draw_text(frame, f"Estabilizacao: {stable_result['count']}/10", (25, 305))
     draw_text(frame, f"GESTO ATIVO: {stable_result['active_gesture'] or 'Nenhum'}", (25, 340), (0, 255, 0), 0.48)
     draw_text(frame, f"Eventos: {event_count}", (390, 35), (255, 255, 255), 0.6)
     draw_text(frame, f"Ultimo: {last_event or 'Nenhum'}", (390, 65), (0, 255, 255))
@@ -565,7 +565,7 @@ def main(frame_callback=None, stop_event=None):
         return
 
     recognizer = GestureRecognizer(score_threshold=0.35)
-    stabilizer = GestureStabilizer(stable_frames=5, release_frames=5)
+    stabilizer = GestureStabilizer(stable_frames=10, release_frames=5)
     command_manager = CommandManager(default_context="global")
     voice_recognition = VoiceRecognition(
         language="pt-BR", sample_rate=16000, recording_seconds=4
